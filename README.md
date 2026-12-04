@@ -4,7 +4,7 @@
 <img src="/Resources/Lizard.jpg" />
     <br>
     <br>
-    <b><i>Small uci chess engine 2000 elo.</i></b>
+    <b><i>Single file small uci chess engine 2450 elo.</i></b>
     <br>
     <br>
     <img src="https://img.shields.io/github/downloads/Thibor/Lizard/total?color=critical&style=for-the-badge">
@@ -19,7 +19,8 @@ FIDE-rules-compliant chess engine
 ## Features
 
 - Single file
-- Board: piecetype 64 + color 64 + mailbox 10x12
+- Board 12 static bitboards
+- Moves generator BMI2
 - En passant
 - Underpromotions (knight, bishop, rook)
 - Threefold repetition

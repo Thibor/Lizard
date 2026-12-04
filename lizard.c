@@ -1,87 +1,64 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
+#include <time.h>
+#include <windows.h>
 
-#define MAX_PLY 64
-#define MATE 32000
-#define INF 32001
-#define S8 signed __int8
-#define U8 unsigned __int8
-#define S16 signed __int16
-#define U16 unsigned __int16
-#define S32 signed __int32
-#define S64 signed __int64
-#define U64 unsigned __int64
 #define FALSE 0
 #define TRUE 1
 #define NAME "Lizard"
-#define VERSION "2026-08-02"
+#define VERSION "2026-10-02"
 #define START_FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-#define FLIP(sq) ((sq)^0x38)
-#define RANK_1_BB       (U64)0x00000000000000FF
-#define RANK_2_BB       (U64)0x000000000000FF00
-#define RANK_3_BB       (U64)0x0000000000FF0000
-#define RANK_4_BB       (U64)0x00000000FF000000
-#define RANK_5_BB       (U64)0x000000FF00000000
-#define RANK_6_BB       (U64)0x0000FF0000000000
-#define RANK_7_BB       (U64)0x00FF000000000000
-#define RANK_8_BB       (U64)0xFF00000000000000
-#define FILE_A_BB       (U64)0x0101010101010101
-#define FILE_B_BB       (U64)0x0202020202020202
-#define FILE_C_BB       (U64)0x0404040404040404
-#define FILE_D_BB       (U64)0x0808080808080808
-#define FILE_E_BB       (U64)0x1010101010101010
-#define FILE_F_BB       (U64)0x2020202020202020
-#define FILE_G_BB       (U64)0x4040404040404040
-#define FILE_H_BB       (U64)0x8080808080808080
+#define BIT(square) (1ULL << (square))
+#define GET_TIME() ( (clock() * 1000) / CLOCKS_PER_SEC)
+#define LSB(bitboard) _tzcnt_u64(bitboard)
+#define COUNT(bitboard) _mm_popcnt_u64(bitboard)
+#define FLIP_SQ(sq) ((sq)^0x38)
+#define FLIP_BB(bitboard) _byteswap_uint64(bitboard)
+#define FROM(move) ((move) & 63)
+#define TO(move) (((move) >> 6) & 63)
+#define PROMO(move) (((move) >> 12) & 7)
+#define MK(from_sq, to_sq, promotion) ((Move)((from_sq) | ((to_sq) << 6) | ((promotion) << 12)))
+#define INF 30000
+#define MATE 29000
+#define MAX_PLY 100
+#define RANK_1_BB 0x00000000000000FFULL
+#define RANK_2_BB 0x000000000000FF00ULL
+#define RANK_3_BB 0x0000000000FF0000ULL
+#define RANK_4_BB 0x00000000FF000000ULL
+#define RANK_5_BB 0x000000FF00000000ULL
+#define RANK_6_BB 0x0000FF0000000000ULL
+#define RANK_7_BB 0x00FF000000000000ULL
+#define RANK_8_BB 0xFF00000000000000ULL
+#define FILE_A_BB 0x0101010101010101ULL
+#define FILE_B_BB 0x0202020202020202ULL
+#define FILE_C_BB 0x0404040404040404ULL
+#define FILE_D_BB 0x0808080808080808ULL
+#define FILE_E_BB 0x1010101010101010ULL
+#define FILE_F_BB 0x2020202020202020ULL
+#define FILE_G_BB 0x4040404040404040ULL
+#define FILE_H_BB 0x8080808080808080ULL
+#define PUT(color, pt, square) (pos->pieces[pt] |= BIT(square), pos->occupancy[color] |= BIT(square), pos->squares[square] = pt, pos->hash ^= ZOBRIST_PIECE[color][pt][square])
+#define DEL(color, pt, square) (pos->pieces[pt] &= ~BIT(square), pos->occupancy[color] &= ~BIT(square), pos->squares[square] = EMPTY, pos->hash ^= ZOBRIST_PIECE[color][pt][square])
 
 enum Color { WHITE, BLACK, COLOR_NB };
+enum PieceType { PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, PT_NB, EMPTY = PT_NB };
 enum Piece { WPAWN, WKNIGHT, WBISHOP, WROOK, WQUEEN, WKING, BPAWN, BKNIGHT, BBISHOP, BROOK, BQUEEN, BKING, PIECE_NB };
-enum PieceType { PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, PT_NB };
-enum Bound { UPPER, LOWER, EXACT };
-enum File { FILE_A, FILE_B, FILE_C, FILE_D, FILE_E, FILE_F, FILE_G, FILE_H };
-enum Rank { RANK_1, RANK_2, RANK_3, RANK_4, RANK_5, RANK_6, RANK_7, RANK_8 };
-enum Castle { CASTLE_WK = 0b0001, CASTLE_WQ = 0b0010, CASTLE_BK = 0b0100, CASTLE_BQ = 0b1000 };
-enum Square {
-	SQ_A1, SQ_B1, SQ_C1, SQ_D1, SQ_E1, SQ_F1, SQ_G1, SQ_H1,
-	SQ_A2, SQ_B2, SQ_C2, SQ_D2, SQ_E2, SQ_F2, SQ_G2, SQ_H2,
-	SQ_A3, SQ_B3, SQ_C3, SQ_D3, SQ_E3, SQ_F3, SQ_G3, SQ_H3,
-	SQ_A4, SQ_B4, SQ_C4, SQ_D4, SQ_E4, SQ_F4, SQ_G4, SQ_H4,
-	SQ_A5, SQ_B5, SQ_C5, SQ_D5, SQ_E5, SQ_F5, SQ_G5, SQ_H5,
-	SQ_A6, SQ_B6, SQ_C6, SQ_D6, SQ_E6, SQ_F6, SQ_G6, SQ_H6,
-	SQ_A7, SQ_B7, SQ_C7, SQ_D7, SQ_E7, SQ_F7, SQ_G7, SQ_H7,
-	SQ_A8, SQ_B8, SQ_C8, SQ_D8, SQ_E8, SQ_F8, SQ_G8, SQ_H8,
-	SQ_NB
-};
+
+typedef signed __int8 S8;
+typedef unsigned __int8 U8;
+typedef signed __int16 S16;
+typedef unsigned __int16 U16;
+typedef signed __int64 S64;
+typedef unsigned __int64 U64;
+typedef unsigned __int16 Move;
 
 typedef struct {
-	U8 color;
-	U8 move50;
-	U8 castleFlags;
-	U64 pieces[PIECE_NB];
-	U64 ep;
-}Position;
-
-typedef struct {
-	U8 from;
-	U8 to;
-	U8 promo;
-}Move;
-
-typedef struct {
-	Move move;
-	Move killer1;
-	Move killer2;
-} Stack;
-
-typedef struct {
-	U64 hash;
-	Move move;
-	S16 score;
-	U8 depth;
-	U8 flag;
-}TTEntry;
+	U64 pieces[6], occupancy[2], hash;
+	U8 squares[64];
+	int stm, enPassantSquare, castlingRights, move50;
+} Position;
 
 typedef struct {
 	U8 post;
@@ -93,34 +70,41 @@ typedef struct {
 	U64 nodesLimit;
 }SearchInfo;
 
-const int insufVal[PT_NB] = { 5,2,3,5,5,0 };
-const int phaseVal[PT_NB] = { 0,1,1,2,4,0 };
-int historyCount = 0;
-U64 keys[848];
-U64 historyHash[1024];
-const U64 tt_count = 64ULL << 15;
+typedef struct {
+	U64 hash;
+	S16 score;
+	U16 move;
+	S8 depth;
+	U8 flagAndAge;
+} TTEntry;
+
+SearchInfo info;
+Position pos;
+TTEntry* tt;
+U64 ttMask;
+int transpositionTableAge;
+int historyCount;
+U64 historyHash[2048];
+int historyTable[2][64][64], killerMoves[MAX_PLY + 4][2], evaluationHistory[MAX_PLY + 4];
+int bestMoveAtRoot;
+
+/* ---------- globals ---------- */
+static U64 ZOBRIST_PIECE[2][6][64], ZOBRIST_ENPASS[64], ZOBRIST_CASTLE[16], ZOBRIST_SIDETOMOVE;
+static U64 KNIGHT_ATTACKS[64], KING_ATTACKS[64], PAWN_ATTACKS[2][64], LINE_MASKS[3][64], FILE_MASKS[8], ADJACENT_FILES[8];
+static U64 PAWN_MASKS[2][64], KING_SHIELD_1[2][64], KING_SHIELD_2[2][64];
+static U8 ROOK_BLOCKERS_TABLE[8][64], CASTLING_MASK[64];
+static int LINEAR_REDUCTION[64][64];
+
+U64 bbFiles[8] = { FILE_A_BB, FILE_B_BB, FILE_C_BB, FILE_D_BB, FILE_E_BB, FILE_F_BB, FILE_G_BB, FILE_H_BB };
+U64 bbRanks[8] = { RANK_1_BB, RANK_2_BB, RANK_3_BB, RANK_4_BB, RANK_5_BB, RANK_6_BB, RANK_7_BB, RANK_8_BB };
+
+int insufVal[PT_NB] = { 5,2,3,5,5,0 };
+int phaseVal[PT_NB] = { 0,1,1,2,4,0 };
 U64 bbSquare[64];
 U64 bbKnightAttack[64];
 U64 bbKingAttack[64];
-int hhTable[2][64][64];
-SearchInfo info;
-Stack stack[128];
-TTEntry tt[64ULL << 15];
-U64 bbFiles[8] = { FILE_A_BB, FILE_B_BB, FILE_C_BB, FILE_D_BB, FILE_E_BB, FILE_F_BB, FILE_G_BB, FILE_H_BB };
 int mg_material[PT_NB] = { 82, 337, 365, 477, 1025, 0 };
 int eg_material[PT_NB] = { 94, 281, 297, 512,  936, 0 };
-int mx_material[PT_NB] = { 94, 337, 365, 512, 1025, 0 };
-
-int boardCastle[64] = {
-	13, 15, 15, 15, 12, 15, 15, 14,
-	15, 15, 15, 15, 15, 15, 15, 15,
-	15, 15, 15, 15, 15, 15, 15, 15,
-	15, 15, 15, 15, 15, 15, 15, 15,
-	15, 15, 15, 15, 15, 15, 15, 15,
-	15, 15, 15, 15, 15, 15, 15, 15,
-	15, 15, 15, 15, 15, 15, 15, 15,
-	 7, 15, 15, 15,  3, 15, 15, 11
-};
 
 int mg_pawn_table[64] = {
 	  0,   0,   0,   0,   0,   0,  0,   0,
@@ -254,7 +238,7 @@ int eg_king_table[64] = {
 	-53, -34, -21, -11, -28, -14, -24, -43
 };
 
-int* mg_table[PT_NB] = {
+int* mg_table[6] = {
 	mg_pawn_table,
 	mg_knight_table,
 	mg_bishop_table,
@@ -263,7 +247,7 @@ int* mg_table[PT_NB] = {
 	mg_king_table
 };
 
-int* eg_table[PT_NB] = {
+int* eg_table[6] = {
 	eg_pawn_table,
 	eg_knight_table,
 	eg_bishop_table,
@@ -272,18 +256,12 @@ int* eg_table[PT_NB] = {
 	eg_king_table
 };
 
-int mg_pst[PIECE_NB][64];
-int eg_pst[PIECE_NB][64];
+int mg_pst[12][64];
+int eg_pst[12][64];
 
-void UciCommand(Position* pos, char* line);
+void UciCommand(char* line);
 
-static inline void TTClear() { memset(tt, 0, sizeof(tt)); }
-static inline void HHClear() { memset(hhTable, 0, sizeof(hhTable)); }
-static inline void SSClear() { memset(stack, 0, sizeof(stack)); }
-static inline U64 GetTimeMs() { return GetTickCount64(); }
-//least significant bit (LSB) is the rightmost bit in a binary number
-static inline U64 LSB(const U64 bb) { return _tzcnt_u64(bb); }
-static inline U64 Count(const U64 bb) { return _mm_popcnt_u64(bb); }
+static inline void TTClear() { memset(tt, 0, sizeof(TTEntry) * (ttMask + 1)); }
 static inline U64 East(const U64 bb) { return (bb << 1) & ~FILE_A_BB; }
 static inline U64 West(const U64 bb) { return (bb >> 1) & ~FILE_H_BB; }
 static inline U64 North(const U64 bb) { return bb << 8; }
@@ -292,14 +270,9 @@ static inline U64 NW(const U64 bb) { return (bb << 7) & ~FILE_H_BB; }
 static inline U64 NE(const U64 bb) { return (bb << 9) & ~FILE_A_BB; }
 static inline U64 SW(const U64 bb) { return (bb >> 9) & ~FILE_H_BB; }
 static inline U64 SE(const U64 bb) { return (bb >> 7) & ~FILE_A_BB; }
-static inline int PieceColorOf(int piece) { return piece / PT_NB; }
-static inline int PieceTypeOf(int piece) { return piece % PT_NB; }
-static inline int FileOf(int sq) { return sq % 8; }
-static inline int RankOf(int sq) { return sq / 8; }
-static inline int Center(int rank, int file) { return -abs(rank * 2 - 7) / 2 - abs(file * 2 - 7) / 2; }
-static inline int CenterSq(int sq) { return Center(RankOf(sq), FileOf(sq)); }
-static inline int Equal(const Move lhs, const Move rhs) { return !memcmp(&rhs, &lhs, sizeof(Move)); }
-static inline int MakePiece(int color, int pt) { return color * PT_NB + pt; }
+static inline int FileOf(int sq) { return sq & 7; }
+static inline int RankOf(int sq) { return sq >> 3; }
+static inline int MakePiece(int stm, int pt) { return stm * PT_NB + pt; }
 
 static U64 Rand64() {
 	static U64 next = 1;
@@ -307,437 +280,375 @@ static U64 Rand64() {
 	return next;
 }
 
-static void Swap(U64* a, U64* b) {
-	U64 temp = *a;
-	*a = *b;
-	*b = temp;
+static void ResetInfo() {
+	info.timeStart = GET_TIME();
+	info.timeLimit = 0;
+	info.depthLimit = MAX_PLY;
+	info.nodesLimit = 0;
+	info.nodes = 0;
+	info.stop = FALSE;
+	info.post = TRUE;
 }
 
-//Return occupancy mask for a color
-static inline U64 ColorOccupancy(const Position* pos, int color) {
-	int start = color * PT_NB;
-	U64 occ = 0;
-	for (int pt = 0; pt < PT_NB; ++pt)
-		occ |= pos->pieces[start + pt];
-	return occ;
+/* ---------- attacks ---------- */
+static U64 slidingAttacks(U64 occupied, int square, int direction) {
+	U64 mask = LINE_MASKS[direction][square], frontier = occupied & mask, reflected = FLIP_BB(frontier);
+	frontier -= BIT(square);
+	reflected -= FLIP_BB(BIT(square));
+	frontier ^= FLIP_BB(reflected);
+	return frontier & mask;
 }
 
-//Return occupancy mask for all pieces
-static inline U64 AllOccupancy(const Position* pos) {
-	return ColorOccupancy(pos, 0) | ColorOccupancy(pos, 1);
-}
-
-//Determine piece type on square (ignoring color). Returns PT_NB if empty
-static int PieceTypeOnSquare(Position* pos, int sq) {
-	for (int pt = PAWN; pt < PT_NB; ++pt)
-		if ((pos->pieces[pt] | pos->pieces[PT_NB + pt]) & bbSquare[sq])
-			return pt;
-	return PT_NB;
-}
-
-static int PieceOnSquare(Position* pos, int sq) {
-	for (int piece = 0; piece < PIECE_NB; ++piece)
-		if (pos->pieces[piece] & bbSquare[sq])
-			return piece;
-	return PIECE_NB;
-}
-
-//Raycast helper
-static U64 Ray(const U64 bb, const U64 blockers, U64(*f)(U64)) {
-	U64 mask = f(bb);
-	mask |= f(mask & ~blockers);
-	mask |= f(mask & ~blockers);
-	mask |= f(mask & ~blockers);
-	mask |= f(mask & ~blockers);
-	mask |= f(mask & ~blockers);
-	mask |= f(mask & ~blockers);
-	mask |= f(mask & ~blockers);
-	return mask;
-}
-
-static inline U64 KnightAttackBB(const U64 bb) {
+static U64 KnightAttackBB(const U64 bb) {
 	return (((bb << 15) | (bb >> 17)) & 0x7F7F7F7F7F7F7F7FULL) | (((bb << 17) | (bb >> 15)) & 0xFEFEFEFEFEFEFEFEULL) |
 		(((bb << 10) | (bb >> 6)) & 0xFCFCFCFCFCFCFCFCULL) | (((bb << 6) | (bb >> 10)) & 0x3F3F3F3F3F3F3F3FULL);
 }
 
-static inline U64 KnightAttack(const int sq) {
-	return bbKnightAttack[sq];
-}
-
-static inline U64 BishopAttackBB(U64 bb, U64 blockers) {
-	return Ray(bb, blockers, NW) | Ray(bb, blockers, NE) | Ray(bb, blockers, SW) | Ray(bb, blockers, SE);
-}
-
-static inline U64 BishopAttack(const int sq, const U64 blockers) {
-	return BishopAttackBB(bbSquare[sq], blockers);
-}
-
-static inline U64 RookAttackBB(U64 bb, U64 blockers) {
-	return Ray(bb, blockers, North) | Ray(bb, blockers, East) | Ray(bb, blockers, South) | Ray(bb, blockers, West);
-}
-
-static inline U64 RookAttack(const int sq, const U64 blockers) {
-	return RookAttackBB(bbSquare[sq], blockers);
-}
-
-static inline U64 KingAttackBB(const U64 bb) {
+static U64 KingAttackBB(const U64 bb) {
 	return (bb << 8) | (bb >> 8) | (((bb >> 1) | (bb >> 9) | (bb << 7)) & 0x7F7F7F7F7F7F7F7FULL) |
 		(((bb << 1) | (bb << 9) | (bb >> 7)) & 0xFEFEFEFEFEFEFEFEULL);
 }
 
-static inline U64 KingAttack(const int sq) {
-	return bbKingAttack[sq];
+static U64 rookAttacks(int square, U64 occupied) {
+	return slidingAttacks(occupied, square, 0) | ((U64)ROOK_BLOCKERS_TABLE[square & 7][(occupied >> ((square & 56) + 1)) & 63] << (square & 56));
 }
 
-static U64 GetHash(const Position* pos) {
-	U64 hash = pos->color;
-	for (S32 pt = PAWN; pt < PT_NB; ++pt) {
-		U64 copy = pos->pieces[MakePiece(0, pt)]; // side-to-move pieces
-		while (copy) {
-			const S32 sq = LSB(copy);
-			copy &= copy - 1;
-			hash ^= keys[pt * 64 + sq];
+static U64 bishopAttacks(int square, U64 occupied) {
+	return slidingAttacks(occupied, square, 1) | slidingAttacks(occupied, square, 2);
+}
+
+static U64 attacksToSquare(Position* pos, int square, U64 occupied) {
+	return (KNIGHT_ATTACKS[square] & pos->pieces[KNIGHT]) | (KING_ATTACKS[square] & pos->pieces[KING]) |
+		(PAWN_ATTACKS[BLACK][square] & pos->pieces[PAWN] & pos->occupancy[WHITE]) |
+		(PAWN_ATTACKS[WHITE][square] & pos->pieces[PAWN] & pos->occupancy[BLACK]) |
+		(bishopAttacks(square, occupied) & (pos->pieces[BISHOP] | pos->pieces[QUEEN])) |
+		(rookAttacks(square, occupied) & (pos->pieces[ROOK] | pos->pieces[QUEEN]));
+}
+
+static int isAttackedBy(Position* pos, int square, int byColor) {
+	U64 occupied = pos->occupancy[0] | pos->occupancy[1], mask = pos->occupancy[byColor];
+	return (KNIGHT_ATTACKS[square] & pos->pieces[KNIGHT] & mask) || (KING_ATTACKS[square] & pos->pieces[KING] & mask) ||
+		(PAWN_ATTACKS[byColor ^ 1][square] & pos->pieces[PAWN] & mask) ||
+		(bishopAttacks(square, occupied) & (pos->pieces[BISHOP] | pos->pieces[QUEEN]) & mask) ||
+		(rookAttacks(square, occupied) & (pos->pieces[ROOK] | pos->pieces[QUEEN]) & mask);
+}
+
+/* ---------- init ---------- */
+static void initializeEngine(void) {
+	int colorIdx, pieceIdx, squareIdx, offsetIdx, fileIdx, rankIdx, direction;
+	for (colorIdx = 0; colorIdx < 2; colorIdx++)
+		for (pieceIdx = 0; pieceIdx < 6; pieceIdx++)
+			for (squareIdx = 0; squareIdx < 64; squareIdx++)
+				ZOBRIST_PIECE[colorIdx][pieceIdx][squareIdx] = Rand64();
+	for (squareIdx = 1; squareIdx < 64; squareIdx++)
+		ZOBRIST_ENPASS[squareIdx] = Rand64();
+	for (squareIdx = 1; squareIdx < 16; squareIdx++)
+		ZOBRIST_CASTLE[squareIdx] = Rand64();
+	ZOBRIST_SIDETOMOVE = Rand64();
+
+	static const int KNIGHT_DELTAS[8][2] = { {1, 2},  {2, 1},  {-1, 2},  {-2, 1},
+											 {1, -2}, {2, -1}, {-1, -2}, {-2, -1} };
+	for (squareIdx = 0; squareIdx < 64; squareIdx++) {
+		fileIdx = squareIdx & 7;
+		rankIdx = squareIdx >> 3;
+		for (direction = 0; direction < 8; direction++) {
+			int targetRank = rankIdx + KNIGHT_DELTAS[direction][0], targetFile = fileIdx + KNIGHT_DELTAS[direction][1];
+			if (targetRank >= 0 && targetRank < 8 && targetFile >= 0 && targetFile < 8)
+				KNIGHT_ATTACKS[squareIdx] |= BIT(targetRank * 8 + targetFile);
 		}
-		copy = pos->pieces[PT_NB + pt]; // opponent pieces
-		while (copy) {
-			const S32 sq = LSB(copy);
-			copy &= copy - 1;
-			hash ^= keys[(pt + 6) * 64 + sq];
+		for (offsetIdx = -1; offsetIdx <= 1; offsetIdx++)
+			for (direction = -1; direction <= 1; direction++) {
+				int targetRank = rankIdx + offsetIdx, targetFile = fileIdx + direction;
+				if ((offsetIdx || direction) && targetRank >= 0 && targetRank < 8 && targetFile >= 0 && targetFile < 8)
+					KING_ATTACKS[squareIdx] |= BIT(targetRank * 8 + targetFile);
+			}
+		for (direction = -1; direction <= 1; direction += 2) {
+			if (fileIdx + direction >= 0 && fileIdx + direction < 8) {
+				if (rankIdx < 7)
+					PAWN_ATTACKS[WHITE][squareIdx] |= BIT((rankIdx + 1) * 8 + fileIdx + direction);
+				if (rankIdx > 0)
+					PAWN_ATTACKS[BLACK][squareIdx] |= BIT((rankIdx - 1) * 8 + fileIdx + direction);
+			}
 		}
-	}
-	if (pos->ep)
-		hash ^= keys[12 * 64 + LSB(pos->ep)];
-	if (pos->castleFlags)
-		hash ^= keys[13 * 64 + pos->castleFlags];
-	return hash;
-}
-
-static void PrintBoard(Position* pos) {
-	const char* s = "   +---+---+---+---+---+---+---+---+\n";
-	const char* t = "     A   B   C   D   E   F   G   H\n";
-	printf(t);
-	for (int r = 7; r >= 0; r--) {
-		printf(s);
-		printf(" %d |", r + 1);
-		for (int f = 0; f < 8; f++) {
-			int sq = r * 8 + f;
-			int piece = PieceOnSquare(pos, sq);
-			printf(" %c |", "ANBRQKanbrqk "[piece]);
+		for (offsetIdx = 0; offsetIdx < 64; offsetIdx++) {
+			int targetRank = offsetIdx >> 3, targetFile = offsetIdx & 7;
+			if (offsetIdx == squareIdx)
+				continue;
+			if (targetFile == fileIdx)
+				LINE_MASKS[0][squareIdx] |= BIT(offsetIdx);
+			if (targetRank - targetFile == rankIdx - fileIdx)
+				LINE_MASKS[1][squareIdx] |= BIT(offsetIdx);
+			if (targetRank + targetFile == rankIdx + fileIdx)
+				LINE_MASKS[2][squareIdx] |= BIT(offsetIdx);
 		}
-		printf(" %d \n", r + 1);
+		for (colorIdx = 0; colorIdx < 2; colorIdx++)
+			for (offsetIdx = 0; offsetIdx < 64; offsetIdx++) {
+				int targetRank = offsetIdx >> 3, targetFile = offsetIdx & 7, fileDelta = targetFile - fileIdx;
+				if (colorIdx == WHITE ? targetRank > rankIdx : targetRank < rankIdx) {
+					if (fileDelta >= -1 && fileDelta <= 1) {
+						PAWN_MASKS[colorIdx][squareIdx] |= BIT(offsetIdx);
+						if (colorIdx == WHITE ? targetRank == rankIdx + 1 : targetRank == rankIdx - 1)
+							KING_SHIELD_1[colorIdx][squareIdx] |= BIT(offsetIdx);
+						if (colorIdx == WHITE ? targetRank == rankIdx + 2 : targetRank == rankIdx - 2)
+							KING_SHIELD_2[colorIdx][squareIdx] |= BIT(offsetIdx);
+					}
+				}
+			}
 	}
-	printf(s);
-	printf(t);
-	char castling[5] = "KQkq";
-	for (int n = 0; n < 4; n++)
-		if (!(pos->castleFlags & (1 << n)))
-			castling[n] = '-';
-	printf("side     : %16s\n", pos->color ? "black" : "white");
-	printf("castling : %16s\n", castling);
-	printf("hash     : %16llx\n", GetHash(pos));
-	printf("score    : %16d\n", EvalPosition(pos));
-}
-
-static int CheckUp() {
-	if ((++info.nodes & 0xffff) == 0) {
-		if (info.timeLimit && GetTimeMs() - info.timeStart > info.timeLimit)
-			info.stop = TRUE;
-		if (info.nodesLimit && info.nodes > info.nodesLimit)
-			info.stop = TRUE;
+	for (fileIdx = 0; fileIdx < 8; fileIdx++) {
+		FILE_MASKS[fileIdx] = 0x0101010101010101ULL << fileIdx;
+		ADJACENT_FILES[fileIdx] = (fileIdx > 0 ? FILE_MASKS[fileIdx - 1] : 0) | (fileIdx < 7 ? FILE_MASKS[fileIdx + 1] : 0);
 	}
-	return info.stop;
-}
-
-static U64 Attacked(Position* pos, int sq, int byColor) {
-	const U64 bb = bbSquare[sq];
-	const U64 N = pos->pieces[MakePiece(byColor, KNIGHT)];
-	const U64 BQ = pos->pieces[MakePiece(byColor, BISHOP)] | pos->pieces[MakePiece(byColor, QUEEN)];
-	const U64 RQ = pos->pieces[MakePiece(byColor, ROOK)] | pos->pieces[MakePiece(byColor, QUEEN)];
-	const U64 pawns = pos->pieces[MakePiece(byColor, PAWN)];
-	const U64 pawn_attacks = byColor ? SW(pawns) | SE(pawns) : NW(pawns) | NE(pawns);
-	U64 blockers = AllOccupancy(pos);
-	return (pawn_attacks & bb) | (N & KnightAttack(sq)) |
-		(BishopAttack(sq, blockers) & BQ) |
-		(RookAttack(sq, blockers) & RQ) |
-		(KingAttack(sq) & pos->pieces[MakePiece(byColor, KING)]);
-}
-
-static void AddMove(Move* const moveList, int* num_moves, const int from, const int to, const int promo) {
-	Move* m = &moveList[(*num_moves)++];
-	m->from = from;
-	m->to = to;
-	m->promo = promo;
-}
-
-/* Pawn move generation for the side-to-move */
-static void GeneratePawnMoves(Move* const moveList, int* num_moves, U64 to_mask, const int offset) {
-	while (to_mask) {
-		const U64 to = LSB(to_mask);
-		to_mask &= to_mask - 1;
-		if (to >= 56 || to <= 7) {
-			AddMove(moveList, num_moves, to + offset, to, KNIGHT);
-			AddMove(moveList, num_moves, to + offset, to, BISHOP);
-			AddMove(moveList, num_moves, to + offset, to, ROOK);
-			AddMove(moveList, num_moves, to + offset, to, QUEEN);
+	for (fileIdx = 0; fileIdx < 8; fileIdx++)
+		for (squareIdx = 0; squareIdx < 64; squareIdx++) {
+			int occupiedShifted = squareIdx << 1, attackBitmap = 0;
+			for (direction = fileIdx + 1; direction < 8; direction++) {
+				attackBitmap |= 1 << direction;
+				if (occupiedShifted & (1 << direction))
+					break;
+			}
+			for (direction = fileIdx - 1; direction >= 0; direction--) {
+				attackBitmap |= 1 << direction;
+				if (occupiedShifted & (1 << direction))
+					break;
+			}
+			ROOK_BLOCKERS_TABLE[fileIdx][squareIdx] = attackBitmap;
 		}
-		else
-			AddMove(moveList, num_moves, to + offset, to, PT_NB);
-	}
-}
+	memset(CASTLING_MASK, 15, 64);
+	CASTLING_MASK[0] = 13;
+	CASTLING_MASK[7] = 14;
+	CASTLING_MASK[4] = 12;
+	CASTLING_MASK[56] = 7;
+	CASTLING_MASK[63] = 11;
+	CASTLING_MASK[60] = 3;
 
-/* Generate moves for piece type for side-to-move */
-static void GeneratePieceMoves(Move* const moveList, int* num_moves, const Position* pos, const U64 blockers, const int piece, const U64 to_mask, U64(*func)(int, U64)) {
-	U64 copy = pos->pieces[piece]; // piece bitboard for side-to-move
-	while (copy) {
-		const int fr = (int)LSB(copy);
-		copy &= copy - 1;
-		U64 moves = func(fr, blockers) & to_mask;
-		while (moves) {
-			const int to = (int)LSB(moves);
-			moves &= moves - 1;
-			AddMove(moveList, num_moves, fr, to, PT_NB);
+	for (squareIdx = 1; squareIdx < 64; squareIdx++)
+		for (offsetIdx = 1; offsetIdx < 64; offsetIdx++)
+			LINEAR_REDUCTION[squareIdx][offsetIdx] = (int)(0.75 + log(squareIdx) * log(offsetIdx) / 2.25);
+	for (int pt = PAWN; pt <= KING; pt++)
+		for (int sq = 0; sq < 64; sq++) {
+			int mg = mg_material[pt] + mg_table[pt][FLIP_SQ(sq)];
+			int eg = eg_material[pt] + eg_table[pt][FLIP_SQ(sq)];
+			mg_pst[pt][sq] = mg;
+			eg_pst[pt][sq] = eg;
+			mg_pst[PT_NB + pt][FLIP_SQ(sq)] = mg;
+			eg_pst[PT_NB + pt][FLIP_SQ(sq)] = eg;
 		}
-	}
 }
 
-static int GenerateMovesWhite(const Position* pos, Move* const moveList, int only_captures) {
-	int num_moves = 0;
-	const U64 bbUs = ColorOccupancy(pos, WHITE);
-	const U64 bbThem = ColorOccupancy(pos, BLACK);
-	const U64 all = bbUs | bbThem;
-	const U64 to_mask = only_captures ? bbThem : ~bbUs;
-	const U64 pawnsUs = pos->pieces[WPAWN];
-	U64 maskToPawn = North(pawnsUs) & ~all & (only_captures ? 0xFF00000000000000ULL : 0xFFFFFFFFFFFF0000ULL);
-	GeneratePawnMoves(moveList, &num_moves, maskToPawn, -8);
-	if (!only_captures)
-		GeneratePawnMoves(moveList, &num_moves, North(North(pawnsUs & 0xFF00ULL) & ~all) & ~all, -16);
-	GeneratePawnMoves(moveList, &num_moves, NW(pawnsUs) & (bbThem | pos->ep), -7);
-	GeneratePawnMoves(moveList, &num_moves, NE(pawnsUs) & (bbThem | pos->ep), -9);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, WKNIGHT, to_mask, KnightAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, WBISHOP, to_mask, BishopAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, WQUEEN, to_mask, BishopAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, WROOK, to_mask, RookAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, WQUEEN, to_mask, RookAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, WKING, to_mask, KingAttack);
-	if (!only_captures && (pos->castleFlags & CASTLE_WK) && !(all & 0x60ULL) && !Attacked(pos, SQ_E1, BLACK) && !Attacked(pos, SQ_F1, BLACK))
-		AddMove(moveList, &num_moves, SQ_E1, SQ_G1, PT_NB);
-	if (!only_captures && (pos->castleFlags & CASTLE_WQ) && !(all & 0xEULL) && !Attacked(pos, SQ_E1, BLACK) && !Attacked(pos, SQ_D1, BLACK))
-		AddMove(moveList, &num_moves, SQ_E1, SQ_C1, PT_NB);
-	return num_moves;
-}
+static int MakeMove(Position* pos, Move move) {
+	int fromSquare = FROM(move), toSquare = TO(move), promotionPiece = PROMO(move);
+	int ownColor = pos->stm;
+	int opponentColor = ownColor ^ 1;
+	int movedPiece = pos->squares[fromSquare];
+	int capturedPiece = pos->squares[toSquare];
+	int oldEnPassant = pos->enPassantSquare;
 
-static int GenerateMovesBlack(const Position* pos, Move* const moveList, int only_captures) {
-	int num_moves = 0;
-	const U64 bbUs = ColorOccupancy(pos, BLACK);
-	const U64 bbThem = ColorOccupancy(pos, WHITE);
-	const U64 all = bbUs | bbThem;
-	const U64 to_mask = only_captures ? bbThem : ~bbUs;
-	const U64 pawnsUs = pos->pieces[BPAWN];
-	U64 maskToPawn = South(pawnsUs) & ~all & (only_captures ? 0x00000000000000FFULL : 0x0000FFFFFFFFFFFFULL);
-	GeneratePawnMoves(moveList, &num_moves, maskToPawn, 8);
-	if (!only_captures)
-		GeneratePawnMoves(moveList, &num_moves, South(South(pawnsUs & 0x00FF000000000000ULL) & ~all) & ~all, 16);
-	GeneratePawnMoves(moveList, &num_moves, SW(pawnsUs) & (bbThem | pos->ep), 9);
-	GeneratePawnMoves(moveList, &num_moves, SE(pawnsUs) & (bbThem | pos->ep), 7);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, BKNIGHT, to_mask, KnightAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, BBISHOP, to_mask, BishopAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, BQUEEN, to_mask, BishopAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, BROOK, to_mask, RookAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, BQUEEN, to_mask, RookAttack);
-	GeneratePieceMoves(moveList, &num_moves, pos, all, BKING, to_mask, KingAttack);
-	if (!only_captures && (pos->castleFlags & CASTLE_BK) && !(all & 0x6000000000000000ULL) && !Attacked(pos, SQ_E8, WHITE) && !Attacked(pos, SQ_F8, WHITE))
-		AddMove(moveList, &num_moves, SQ_E8, SQ_G8, PT_NB);
-	if (!only_captures && (pos->castleFlags & CASTLE_BQ) && !(all & 0x0E00000000000000ULL) && !Attacked(pos, SQ_E8, WHITE) && !Attacked(pos, SQ_D8, WHITE))
-		AddMove(moveList, &num_moves, SQ_E8, SQ_C8, PT_NB);
-	return num_moves;
-}
-
-static int GenerateMoves(const Position* pos, Move* const moveList, int only_captures) {
-	return pos->color ? GenerateMovesBlack(pos, moveList, only_captures) : GenerateMovesWhite(pos, moveList, only_captures);
-}
-
-static int IsRepetition(Position* pos, U64 hash) {
-	int limit = max(0, historyCount - pos->move50);
-	for (int n = historyCount - 4; n >= limit; n -= 2)
-		if (historyHash[n] == hash)
-			return TRUE;
-	return FALSE;
-}
-
-static void PrintBitboard(U64 bb) {
-	const char* s = "   +---+---+---+---+---+---+---+---+\n";
-	const char* t = "     A   B   C   D   E   F   G   H\n";
-	printf(t);
-	for (int r = 7; r >= 0; r--) {
-		printf(s);
-		printf(" %d |", r + 1);
-		for (int f = 0; f < 8; f++) {
-			int sq = r * 8 + f;
-			printf(" %c |", bb & 1ull << sq ? 'x' : ' ');
-		}
-		printf(" %d \n", r + 1);
-	}
-	printf(s);
-	printf(t);
-}
-
-static void SetFen(Position* pos, char* fen) {
-	memset(pos, 0, sizeof(Position));
-	int sq = 56;
-	while (*fen && *fen != ' ') {
-		U64 bb = 1ull << sq;
-		switch (*fen) {
-		case '1': sq += 1; break;
-		case '2': sq += 2; break;
-		case '3': sq += 3; break;
-		case '4': sq += 4; break;
-		case '5': sq += 5; break;
-		case '6': sq += 6; break;
-		case '7': sq += 7; break;
-		case '8': sq += 8; break;
-		case 'P': pos->pieces[WPAWN] |= bb; ++sq; break;
-		case 'N': pos->pieces[WKNIGHT] |= bb; ++sq; break;
-		case 'B': pos->pieces[WBISHOP] |= bb; ++sq; break;
-		case 'R': pos->pieces[WROOK] |= bb; ++sq; break;
-		case 'Q': pos->pieces[WQUEEN] |= bb; ++sq; break;
-		case 'K': pos->pieces[WKING] |= bb; ++sq; break;
-		case 'p': pos->pieces[BPAWN] |= bb; ++sq; break;
-		case 'n': pos->pieces[BKNIGHT] |= bb; ++sq; break;
-		case 'b': pos->pieces[BBISHOP] |= bb; ++sq; break;
-		case 'r': pos->pieces[BROOK] |= bb; ++sq; break;
-		case 'q': pos->pieces[BQUEEN] |= bb; ++sq; break;
-		case 'k': pos->pieces[BKING] |= bb; ++sq; break;
-		case '/': sq -= 16; break;
-		}
-		fen++;
-	}
-	fen++;
-	pos->color = *fen == 'b';
-	while (*fen && *fen != ' ')
-		fen++;
-	fen++;
-	while (*fen && *fen != ' ') {
-		switch (*fen) {
-		case 'K': pos->castleFlags |= CASTLE_WK; break;
-		case 'Q': pos->castleFlags |= CASTLE_WQ; break;
-		case 'k': pos->castleFlags |= CASTLE_BK; break;
-		case 'q': pos->castleFlags |= CASTLE_BQ; break;
-		}
-		fen++;
-	}
-	fen++;
-	if (*fen != '-') {
-		const int sq = (fen[0] - 'a') + 8 * (fen[1] - '1');
-		pos->ep = bbSquare[sq];
-	}
-	while (*fen && *fen != ' ') fen++; fen++;
-	pos->move50 = atoi(fen);
-}
-
-static char* ParseToken(char* string, char* token) {
-	while (*string == ' ')
-		string++;
-	while (*string != ' ' && *string != '\0' && *string != '\n')
-		*token++ = *string++;
-	*token = '\0';
-	return string;
-}
-
-static char* MoveToUci(Move move) {
-	static char str[6] = { 0 };
-	str[0] = 'a' + FileOf(move.from);
-	str[1] = '1' + RankOf(move.from);
-	str[2] = 'a' + FileOf(move.to);
-	str[3] = '1' + RankOf(move.to);
-	str[4] = "\0nbrq\0\0"[move.promo];
-	return str;
-}
-
-static Move UciToMove(char* s) {
-	Move m;
-	m.from = (s[0] - 'a');
-	int f = (s[1] - '1');
-	m.from += 8 * f;
-	m.to = (s[2] - 'a');
-	f = (s[3] - '1');
-	m.to += 8 * f;
-	m.promo = PT_NB;
-	switch (s[4]) {
-	case 'N':
-	case 'n':
-		m.promo = KNIGHT;
-		break;
-	case 'B':
-	case 'b':
-		m.promo = BISHOP;
-		break;
-	case 'R':
-	case 'r':
-		m.promo = ROOK;
-		break;
-	case 'Q':
-	case 'q':
-		m.promo = QUEEN;
-		break;
-	}
-	return m;
-}
-
-/* Make move for side-to-move representation (pieces[0..5] = our pieces) */
-/* Returns 1 if move is legal (not leaving king in check), otherwise 0 */
-static int MakeMove(Position* pos, const Move* move) {
-	//PrintBoard(pos);
-	//printf("!!!move %s\n", MoveToUci(*move));
-	const int pt = PieceTypeOnSquare(pos, move->from);
-	const int ptCaptured = PieceTypeOnSquare(pos, move->to);
-	const U64 bbFrom = bbSquare[move->from];
-	const U64 bbTo = bbSquare[move->to];
+	pos->hash ^= ZOBRIST_ENPASS[oldEnPassant] ^ ZOBRIST_CASTLE[pos->castlingRights];
+	pos->enPassantSquare = 0;
 	pos->move50++;
-	if (ptCaptured != PT_NB || pt == PAWN)
+
+	if (capturedPiece < EMPTY) {
+		DEL(opponentColor, capturedPiece, toSquare);
 		pos->move50 = 0;
-	// Move our piece bitboard (side-to-move is in first half)
-	pos->pieces[MakePiece(pos->color, pt)] ^= bbFrom | bbTo;
-	// Handle en-passant capture
-	if (pt == PAWN && bbTo == pos->ep)
-		if (pos->color)
-			pos->pieces[WPAWN] ^= bbTo << 8;
-		else
-			pos->pieces[BPAWN] ^= bbTo >> 8;
-	pos->ep = 0x0ULL;
-	// Set ep if double pawn push
-	if (pt == PAWN && abs(move->to - move->from) == 16)
-		pos->ep = pos->color ? bbTo << 8 : bbTo >> 8;
-	// Capture
-	if (ptCaptured != PT_NB)
-		pos->pieces[MakePiece(!pos->color, ptCaptured)] ^= bbTo; // opponent piece removed
-	// King move may imply rook move for castling (operate on our rook bitboard)
-	if (pt == KING) {
-		const U64 bb = move->to - move->from == 2 ? (pos->color ? 0xA000000000000000ULL : 0xa0ULL) : move->to - move->from == -2 ? (pos->color ? 0x0900000000000000ULL : 0x9ULL) : 0x0ULL;
-		pos->pieces[MakePiece(pos->color, ROOK)] ^= bb;
 	}
-	// Promotion
-	if (pt == PAWN && (move->to > 55 || move->to < 8)) {
-		pos->pieces[MakePiece(pos->color, PAWN)] ^= bbTo;
-		pos->pieces[MakePiece(pos->color, move->promo)] ^= bbTo;
+	DEL(ownColor, movedPiece, fromSquare);
+
+	if (movedPiece == PAWN) {
+		pos->move50 = 0;
+		if (toSquare == oldEnPassant && oldEnPassant && (fromSquare & 7) != (toSquare & 7))
+			DEL(opponentColor, PAWN, toSquare ^ 8);
+		else if (toSquare - fromSquare == 16 || fromSquare - toSquare == 16)
+			pos->enPassantSquare = (fromSquare + toSquare) >> 1;
+		PUT(ownColor, promotionPiece ? promotionPiece : PAWN, toSquare);
 	}
-	pos->castleFlags &= boardCastle[move->from] & boardCastle[move->to];
-	pos->color = !pos->color;
-	//PrintBoard(pos);
-	return !Attacked(pos, (int)LSB(pos->pieces[MakePiece(!pos->color, KING)]), pos->color);
+	else
+		PUT(ownColor, movedPiece, toSquare);
+
+	if (movedPiece == KING && (toSquare - fromSquare == 2 || fromSquare - toSquare == 2)) {
+		int rookFromSquare = toSquare > fromSquare ? toSquare + 1 : toSquare - 2;
+		int rookToSquare = toSquare > fromSquare ? toSquare - 1 : toSquare + 1;
+		DEL(ownColor, ROOK, rookFromSquare);
+		PUT(ownColor, ROOK, rookToSquare);
+	}
+	pos->castlingRights &= CASTLING_MASK[fromSquare] & CASTLING_MASK[toSquare];
+	pos->hash ^= ZOBRIST_ENPASS[pos->enPassantSquare] ^ ZOBRIST_CASTLE[pos->castlingRights] ^ ZOBRIST_SIDETOMOVE;
+	pos->stm = opponentColor;
+	return !isAttackedBy(pos, LSB(pos->pieces[KING] & pos->occupancy[ownColor]), opponentColor);
+}
+
+static void SetFen(Position* pos, const char* fenString) {
+	memset(pos, 0, sizeof * pos);
+	memset(pos->squares, EMPTY, 64);
+	int rankIdx = 7, fileIdx = 0;
+	for (; *fenString && *fenString != ' '; fenString++) {
+		if (*fenString == '/') {
+			rankIdx--;
+			fileIdx = 0;
+		}
+		else if (*fenString >= '1' && *fenString <= '8')
+			fileIdx += *fenString - '0';
+		else {
+			const char* pieceCharPointer = strchr("pnbrqk", *fenString | 32);
+			int pieceColor = *fenString < 'a';
+			int pieceType = pieceCharPointer - "pnbrqk";
+			PUT(pieceColor ? WHITE : BLACK, pieceType, rankIdx * 8 + fileIdx);
+			fileIdx++;
+		}
+	}
+	fenString++;
+	pos->stm = (*fenString == 'b');
+	fenString += 2;
+	for (; *fenString && *fenString != ' '; fenString++)
+		pos->castlingRights |= *fenString == 'K' ? 1 : *fenString == 'Q' ? 2 : *fenString == 'k' ? 4 : *fenString == 'q' ? 8 : 0;
+	if (*fenString)
+		fenString++;
+	if (*fenString && *fenString != '-') {
+		pos->enPassantSquare = (fenString[1] - '1') * 8 + (fenString[0] - 'a');
+		fenString += 2;
+	}
+	else if (*fenString)
+		fenString++;
+	if (*fenString)
+		pos->move50 = atoi(fenString + 1);
+	pos->hash = Rand64();
+}
+
+/* ---------- move gen ---------- */
+static int GenerateMoves(Position* pos, Move* moveList, int capturesOnly) {
+	int moveCount = 0, ownColor = pos->stm, opponentColor = ownColor ^ 1;
+	U64 occupied = pos->occupancy[0] | pos->occupancy[1], ownPieces = pos->occupancy[ownColor], opponentPieces = pos->occupancy[opponentColor];
+	U64 targetSquares = capturesOnly ? opponentPieces : ~ownPieces;
+	U64 pieceBitboard, targetBitboard;
+
+	/* pawns */
+	pieceBitboard = pos->pieces[PAWN] & ownPieces;
+	while (pieceBitboard) {
+		int fromSquare = LSB(pieceBitboard);
+		pieceBitboard &= pieceBitboard - 1;
+		int pawnRank = fromSquare >> 3, pawnDirection = ownColor ? -8 : 8;
+		int isOnSeventhRank = ownColor ? (pawnRank == 1) : (pawnRank == 6);
+		int isOnStartingRank = ownColor ? (pawnRank == 6) : (pawnRank == 1);
+		int targetSquare = fromSquare + pawnDirection;
+
+		if (!(occupied & BIT(targetSquare))) {
+			if (isOnSeventhRank) {
+				moveList[moveCount++] = MK(fromSquare, targetSquare, QUEEN);
+				if (!capturesOnly) {
+					moveList[moveCount++] = MK(fromSquare, targetSquare, KNIGHT);
+					moveList[moveCount++] = MK(fromSquare, targetSquare, BISHOP);
+					moveList[moveCount++] = MK(fromSquare, targetSquare, ROOK);
+				}
+			}
+			else if (!capturesOnly) {
+				moveList[moveCount++] = MK(fromSquare, targetSquare, 0);
+				if (isOnStartingRank && !(occupied & BIT(targetSquare + pawnDirection)))
+					moveList[moveCount++] = MK(fromSquare, targetSquare + pawnDirection, 0);
+			}
+		}
+		targetBitboard = PAWN_ATTACKS[ownColor][fromSquare] & (opponentPieces | (pos->enPassantSquare ? BIT(pos->enPassantSquare) : 0));
+		while (targetBitboard) {
+			targetSquare = LSB(targetBitboard);
+			targetBitboard &= targetBitboard - 1;
+			if (isOnSeventhRank) {
+				moveList[moveCount++] = MK(fromSquare, targetSquare, QUEEN);
+				if (!capturesOnly) {
+					moveList[moveCount++] = MK(fromSquare, targetSquare, KNIGHT);
+					moveList[moveCount++] = MK(fromSquare, targetSquare, BISHOP);
+					moveList[moveCount++] = MK(fromSquare, targetSquare, ROOK);
+				}
+			}
+			else
+				moveList[moveCount++] = MK(fromSquare, targetSquare, 0);
+		}
+	}
+
+	/* pieces */
+	for (int pieceType = KNIGHT; pieceType <= QUEEN; pieceType++) {
+		pieceBitboard = pos->pieces[pieceType] & ownPieces;
+		while (pieceBitboard) {
+			int fromSquare = LSB(pieceBitboard);
+			pieceBitboard &= pieceBitboard - 1;
+			U64 attacks = pieceType == KNIGHT ? KNIGHT_ATTACKS[fromSquare]
+				: pieceType == BISHOP ? bishopAttacks(fromSquare, occupied)
+				: pieceType == ROOK ? rookAttacks(fromSquare, occupied)
+				: bishopAttacks(fromSquare, occupied) | rookAttacks(fromSquare, occupied);
+			attacks &= targetSquares;
+			while (attacks) {
+				int targetSquare = LSB(attacks);
+				attacks &= attacks - 1;
+				moveList[moveCount++] = MK(fromSquare, targetSquare, 0);
+			}
+		}
+	}
+
+	/* king */
+	int kingSqu = LSB(pos->pieces[KING] & ownPieces);
+	targetBitboard = KING_ATTACKS[kingSqu] & targetSquares;
+	while (targetBitboard) {
+		int targetSquare = LSB(targetBitboard);
+		targetBitboard &= targetBitboard - 1;
+		moveList[moveCount++] = MK(kingSqu, targetSquare, 0);
+	}
+
+	/* castling */
+	if (!capturesOnly) {
+		int castleRights = pos->castlingRights >> (ownColor * 2), homeRank = ownColor * 56;
+		if ((castleRights & 1) && !(occupied & (0x60ULL << homeRank)) && !isAttackedBy(pos, 4 + homeRank, opponentColor) &&
+			!isAttackedBy(pos, 5 + homeRank, opponentColor))
+			moveList[moveCount++] = MK(4 + homeRank, 6 + homeRank, 0);
+		if ((castleRights & 2) && !(occupied & (0x0EULL << homeRank)) && !isAttackedBy(pos, 4 + homeRank, opponentColor) &&
+			!isAttackedBy(pos, 3 + homeRank, opponentColor))
+			moveList[moveCount++] = MK(4 + homeRank, 2 + homeRank, 0);
+	}
+	return moveCount;
+}
+
+/* ---------- SEE ---------- */
+static const int PIECE_VALUES[7] = { 100, 320, 330, 500, 900, 20000, 0 };
+
+static int StaticExchangeEvaluation(Position* pos, Move move) {
+	int fromSquare = FROM(move), toSquare = TO(move), exchangeDepth = 0, exchangeGain[34];
+	int movedPieceType = pos->squares[fromSquare], ownColor = pos->stm;
+	U64 occupied = pos->occupancy[0] | pos->occupancy[1], bbFrom = BIT(fromSquare), attacker, attackerBit;
+
+	exchangeGain[0] = PIECE_VALUES[pos->squares[toSquare]];
+	if (movedPieceType == PAWN && toSquare == pos->enPassantSquare && pos->squares[toSquare] == EMPTY)
+		exchangeGain[0] = 100;
+
+	for (;;) {
+		exchangeDepth++;
+		exchangeGain[exchangeDepth] = PIECE_VALUES[movedPieceType] - exchangeGain[exchangeDepth - 1];
+		if (exchangeGain[exchangeDepth - 1] < 0 && exchangeGain[exchangeDepth] < 0)
+			break;
+		occupied ^= bbFrom;
+		attacker = attacksToSquare(pos, toSquare, occupied) & occupied;
+		ownColor ^= 1;
+		attackerBit = attacker & pos->occupancy[ownColor];
+		if (!attackerBit)
+			break;
+		for (movedPieceType = 0; !(attackerBit & pos->pieces[movedPieceType]); movedPieceType++)
+			;
+		bbFrom = attackerBit & pos->pieces[movedPieceType];
+		bbFrom &= -bbFrom;
+	}
+	while (--exchangeDepth)
+		exchangeGain[exchangeDepth - 1] = -max(-exchangeGain[exchangeDepth - 1], exchangeGain[exchangeDepth]);
+	return exchangeGain[0];
 }
 
 static U64 Attacks(int pt, int sq, U64 blockers) {
 	switch (pt) {
-	case ROOK:
-		return RookAttack(sq, blockers);
-	case BISHOP:
-		return BishopAttack(sq, blockers);
-	case QUEEN:
-		return RookAttack(sq, blockers) | BishopAttack(sq, blockers);
 	case KNIGHT:
-		return KnightAttack(sq);
+		return bbKnightAttack[sq];
+	case BISHOP:
+		return  bishopAttacks(sq, blockers);
+	case ROOK:
+		return  rookAttacks(sq, blockers);
+	case QUEEN:
+		return  bishopAttacks(sq, blockers) | rookAttacks(sq, blockers);
 	case KING:
-		return KingAttack(sq);
+		return bbKingAttack[sq];
 	default:
 		return 0;
 	}
@@ -749,41 +660,35 @@ static int EvalPosition(Position* pos) {
 	int scoreMg = 0;
 	int scoreEg = 0;
 	int insufficient[2] = { 0 };
-	U64 bbBlockers = AllOccupancy(pos);
-	for (int c = WHITE; c < COLOR_NB; ++c) {
-		U64 occUs = ColorOccupancy(pos, c);
-		//U64 occEn = ColorOccupancy(pos, !c);
-		U64 bbStart1 = pos->pieces[MakePiece(!c, PAWN)];
-		U64 bbControl1 = c ? NW(bbStart1) | NE(bbStart1) : SW(bbStart1) | SE(bbStart1);
+	U64 bbBlockers = pos->occupancy[WHITE] | pos->occupancy[BLACK];
+	for (int stm = WHITE; stm < COLOR_NB; ++stm) {
+		U64 occUs = pos->occupancy[stm];
+		U64 occEn = pos->occupancy[!stm];
+		U64 bbStart1 = occEn & pos->pieces[PAWN];
+		U64 bbControl1 = stm ? NW(bbStart1) | NE(bbStart1) : SW(bbStart1) | SE(bbStart1);
 		for (int pt = PAWN; pt < PT_NB; ++pt) {
-			int piece = MakePiece(c, pt);
-			U64 copy = pos->pieces[piece];
+			int piece = MakePiece(stm, pt);
+			U64 copy = occUs & pos->pieces[pt];
 			while (copy) {
 				const int fr = (int)LSB(copy);
 				copy &= copy - 1;
 				scoreMg += mg_pst[piece][fr];
 				scoreEg += eg_pst[piece][fr];
 				phase += phaseVal[pt];
-				insufficient[c] += insufVal[pt];
+				insufficient[stm] += insufVal[pt];
 				if (pt > PAWN && pt < KING) {
 					U64 bbAttack = Attacks(pt, fr, bbBlockers);
-					score += Count(bbAttack & ~bbControl1 & ~occUs);
-					//PrintBitboard(bbAttack & ~bbControl1);
-					//printf("%d %d score %d\n",c,pt, score);
+					score += COUNT(bbAttack & ~bbControl1 & ~occUs);
 				}
 			}
 		}
-		U64 bbStart0 = pos->pieces[MakePiece(c, KING)];
+		U64 bbStart0 = occUs & pos->pieces[KING];
 		U64 file0 = bbFiles[FileOf(LSB(bbStart0))];
 		file0 |= East(file0) | West(file0);
 		U64 bbAttack0 = file0 & ~(FILE_D_BB | FILE_E_BB);
-		bbAttack0 &= pos->pieces[MakePiece(c, PAWN)];
-		scoreMg += Count(bbAttack0 & (c?RANK_7_BB:RANK_2_BB)) * 16;
-		scoreMg += Count(bbAttack0 &( c?RANK_6_BB:RANK_3_BB)) * 8;
-		//PrintBitboard(bbAttack0);
-		//PrintBitboard(bbAttack0 & (c ? RANK_7_BB : RANK_2_BB));
-		//printf("count1 %d\n", Count(bbAttack0 & (c ? RANK_7_BB : RANK_2_BB)));
-		//printf("count2 %d\n", Count(bbAttack0 & (c ? RANK_6_BB : RANK_3_BB)));
+		bbAttack0 &= occUs & pos->pieces[PAWN];
+		scoreMg += COUNT(bbAttack0 & (stm ? RANK_7_BB : RANK_2_BB)) * 16;
+		scoreMg += COUNT(bbAttack0 & (stm ? RANK_6_BB : RANK_3_BB)) * 8;
 		score = -score;
 		scoreMg = -scoreMg;
 		scoreEg = -scoreEg;
@@ -793,32 +698,382 @@ static int EvalPosition(Position* pos) {
 	if (max(insufficient[0], insufficient[1]) < 5)return 0;
 	if (insufficient[score < 0] < 4)return 0;
 	score = (100 - pos->move50) * score / 100;
-	return pos->color ? -score : score;
+	return pos->stm ? -score : score;
 }
 
-static int IsPseudolegalMove(const Position* pos, const Move move) {
-	Move moves[256];
-	const int num_moves = GenerateMoves((Position*)pos, moves, 0);
-	for (int i = 0; i < num_moves; ++i)
-		if (moves[i].from == move.from && moves[i].to == move.to)
+static int InputAvailable() {
+	static int init = 0, pipe;
+	static HANDLE inh;
+	DWORD dw;
+	if (!init) {
+		init = 1;
+		inh = GetStdHandle(STD_INPUT_HANDLE);
+		pipe = !GetConsoleMode(inh, &dw);
+		if (!pipe) {
+			SetConsoleMode(inh, dw & ~(ENABLE_MOUSE_INPUT | ENABLE_WINDOW_INPUT));
+			FlushConsoleInputBuffer(inh);
+		}
+	}
+	if (pipe) {
+		if (!PeekNamedPipe(inh, NULL, 0, NULL, &dw, NULL))
 			return 1;
-	return 0;
+		return dw > 0;
+	}
+	else {
+		GetNumberOfConsoleInputEvents(inh, &dw);
+		return dw > 1;
+	}
+}
+
+static int CheckUp() {
+	if ((++info.nodes & 0xffff) == 0) {
+		if (info.timeLimit && GET_TIME() - info.timeStart > info.timeLimit)
+			info.stop = TRUE;
+		if (info.nodesLimit && info.nodes > info.nodesLimit)
+			info.stop = TRUE;
+		if (InputAvailable()) {
+			char line[4000];
+			fgets(line, sizeof(line), stdin);
+			UciCommand(line);
+		}
+	}
+	return info.stop;
+}
+
+static void scoreMoves(Position* pos, Move* moveList, int* moveScores, int moveCount, Move transpositionTableMove, int depth) {
+	for (int moveIdx = 0; moveIdx < moveCount; moveIdx++) {
+		Move currentMove = moveList[moveIdx];
+		int fromSq = FROM(currentMove), toSq = TO(currentMove), movingPiece = pos->squares[fromSq], capturedPiece = pos->squares[toSq],
+			promotionPiece = PROMO(currentMove);
+		int isCapture = capturedPiece < EMPTY || (movingPiece == PAWN && toSq == pos->enPassantSquare && pos->enPassantSquare);
+		int moveScore;
+		if (currentMove == transpositionTableMove)
+			moveScore = 100000000;
+		else if (isCapture) {
+			int capturedValue = capturedPiece < EMPTY ? PIECE_VALUES[capturedPiece] : 100;
+			moveScore = (capturedValue >= PIECE_VALUES[movingPiece] || StaticExchangeEvaluation(pos, currentMove) >= 0) ? 2000000 : -1000000;
+			moveScore += capturedValue * 8 - movingPiece;
+			if (promotionPiece == QUEEN)
+				moveScore += 100000;
+			else if (promotionPiece)
+				moveScore = -3000000;
+		}
+		else if (promotionPiece)
+			moveScore = promotionPiece == QUEEN ? 1900000 : -3000000;
+		else if (currentMove == killerMoves[depth][0])
+			moveScore = 1500000;
+		else if (currentMove == killerMoves[depth][1])
+			moveScore = 1400000;
+		else
+			moveScore = historyTable[pos->stm][fromSq][toSq];
+		moveScores[moveIdx] = moveScore;
+	}
+}
+
+static void MoveToStr(Move move, char* stringBuffer) {
+	stringBuffer[0] = 'a' + (FROM(move) & 7);
+	stringBuffer[1] = '1' + (FROM(move) >> 3);
+	stringBuffer[2] = 'a' + (TO(move) & 7);
+	stringBuffer[3] = '1' + (TO(move) >> 3);
+	int promotionPiece = PROMO(move);
+	stringBuffer[4] = promotionPiece ? "?nbrq"[promotionPiece] : 0;
+	stringBuffer[5] = 0;
+}
+
+static int IsPseudolegalMove(Position* pos, Move move) {
+	Move moveList[256];
+	int moveCount = GenerateMoves(pos, moveList, 0);
+	for (int i = 0; i < moveCount; i++)
+		if (moveList[i] == move)
+			return TRUE;
+	return FALSE;
 }
 
 static void PrintPv(const Position* pos, const Move move) {
 	if (!IsPseudolegalMove(pos, move))
 		return;
 	const Position npos = *pos;
-	if (!MakeMove((Position*)&npos, &move))
+	if (!MakeMove(&npos, move))
 		return;
-	printf(" %s", MoveToUci(move));
-	const U64 hash = GetHash(&npos);
-	TTEntry* tt_entry = tt + (hash % tt_count);
-	if (tt_entry->hash != hash || IsRepetition((Position*)&npos, hash))
+	char uci[8];
+	MoveToStr(move, uci);
+	printf(" %s", uci);
+	TTEntry* ttEntry = &tt[npos.hash & ttMask];
+	if (ttEntry->hash != npos.hash || IsRepetition(&npos))
 		return;
-	historyHash[historyCount++] = hash;
-	PrintPv(&npos, tt_entry->move);
+	historyHash[historyCount++] = npos.hash;
+	PrintPv(&npos, ttEntry->move);
 	historyCount--;
+}
+
+static void PrintInfo(Position* pos, int depth, int score) {
+	printf("info depth %d score ", depth);
+	if (abs(score) < MATE - MAX_PLY)
+		printf("cp %d", score);
+	else
+		printf("mate %d", (score > 0 ? (MATE - score + 1) >> 1 : -(MATE + score) >> 1));
+	printf(" time %lld", GET_TIME() - info.timeStart);
+	printf(" nodes %lld", info.nodes);
+	printf(" hashfull %d pv", Permill());
+	PrintPv(pos, bestMoveAtRoot);
+	printf("\n");
+}
+
+static int SearchQuiescence(Position* pos, int alpha, int beta, int ply) {
+	int inCheck, bestScore = -INF, staticEval = 0, moveCount, score, legalMovesFound = 0;
+	Move moveList[256];
+	int moveScores[256];
+
+	if (CheckUp())
+		return 0;
+	if (ply >= MAX_PLY)
+		return EvalPosition(pos);
+
+	inCheck = isAttackedBy(pos, LSB(pos->pieces[KING] & pos->occupancy[pos->stm]), pos->stm ^ 1);
+	if (!inCheck) {
+		bestScore = staticEval = EvalPosition(pos);
+		if (bestScore >= beta)
+			return bestScore;
+		if (bestScore > alpha)
+			alpha = bestScore;
+	}
+
+	moveCount = GenerateMoves(pos, moveList, !inCheck);
+	scoreMoves(pos, moveList, moveScores, moveCount, 0, ply);
+
+	for (int moveIdx = 0; moveIdx < moveCount; moveIdx++) {
+		int nextMoveIdx = moveIdx, otherIdx;
+		for (otherIdx = moveIdx + 1; otherIdx < moveCount; otherIdx++)
+			if (moveScores[otherIdx] > moveScores[nextMoveIdx])
+				nextMoveIdx = otherIdx;
+		Move currentMove = moveList[nextMoveIdx];
+		moveList[nextMoveIdx] = moveList[moveIdx];
+		moveList[moveIdx] = currentMove;
+		otherIdx = moveScores[nextMoveIdx];
+		moveScores[nextMoveIdx] = moveScores[moveIdx];
+		moveScores[moveIdx] = otherIdx;
+
+		if (!inCheck) {
+			if (moveScores[moveIdx] < 0)
+				continue;
+			int captureValue = pos->squares[TO(currentMove)] < EMPTY ? PIECE_VALUES[pos->squares[TO(currentMove)]] : 100;
+			if (!PROMO(currentMove) && staticEval + captureValue + 200 < alpha)
+				continue;
+		}
+
+		Position nextBoardState = *pos;
+		if (!MakeMove(&nextBoardState, currentMove))
+			continue;
+		legalMovesFound++;
+		score = -SearchQuiescence(&nextBoardState, -beta, -alpha, ply + 1);
+		if (info.stop)
+			return 0;
+		if (score > bestScore) {
+			bestScore = score;
+			if (score > alpha) {
+				alpha = score;
+				if (alpha >= beta)
+					break;
+			}
+		}
+	}
+	if (inCheck && !legalMovesFound)
+		return -MATE + ply;
+	return bestScore;
+}
+
+static int SearchAlpha(Position* pos, int depth, int alpha, int beta, int ply, int nullMoveAllowed) {
+	int isPrincipalVariation = beta - alpha > 1, inCheck, score, bestScore = -INF, bestMove = 0, legalMoves = 0, staticEval = -INF,
+		improving = 0;
+	int moveCount, quietMoveCount = 0, originalAlpha = alpha;
+	Move moveList[256], quietMoves[64];
+	int moveScores[256];
+
+	if (ply) {
+		if (pos->move50 >= 100 || IsRepetition(pos))
+			return 0;
+		if (!(pos->pieces[PAWN] | pos->pieces[ROOK] | pos->pieces[QUEEN]) && COUNT(pos->pieces[KNIGHT] | pos->pieces[BISHOP]) < 2)
+			return 0;
+		if (alpha < -MATE + ply)
+			alpha = -MATE + ply;
+		if (beta > MATE - ply - 1)
+			beta = MATE - ply - 1;
+		if (alpha >= beta)
+			return alpha;
+	}
+	inCheck = isAttackedBy(pos, LSB(pos->pieces[KING] & pos->occupancy[pos->stm]), pos->stm ^ 1);
+	if (inCheck)
+		depth++;
+	if (depth <= 0)
+		return SearchQuiescence(pos, alpha, beta, ply);
+	if (ply >= MAX_PLY - 1)
+		return EvalPosition(pos);
+	if (CheckUp())
+		return 0;
+
+	TTEntry* ttEntry = &tt[pos->hash & ttMask];
+	Move transpositionTableMove = 0;
+	if (ttEntry->hash == pos->hash) {
+		transpositionTableMove = ttEntry->move;
+		if (!isPrincipalVariation && ttEntry->depth >= depth) {
+			int storedScore = ttEntry->score, scoreFlag = ttEntry->flagAndAge & 3;
+			if (storedScore > MATE - MAX_PLY)
+				storedScore -= ply;
+			else if (storedScore < -MATE + MAX_PLY)
+				storedScore += ply;
+			if (scoreFlag == 1 || (scoreFlag == 2 && storedScore >= beta) || (scoreFlag == 3 && storedScore <= alpha))
+				return storedScore;
+		}
+	}
+
+	if (!inCheck)
+		staticEval = EvalPosition(pos);
+	evaluationHistory[ply] = staticEval;
+	improving = ply >= 2 && !inCheck && evaluationHistory[ply - 2] > -INF && staticEval > evaluationHistory[ply - 2];
+
+	if (!isPrincipalVariation && !inCheck && ply) {
+		if (depth <= 6 && staticEval - 80 * (depth - improving) >= beta)
+			return staticEval;
+		if (nullMoveAllowed && depth >= 3 && staticEval >= beta && (pos->occupancy[pos->stm] & ~(pos->pieces[PAWN] | pos->pieces[KING]))) {
+			Position npos = *pos;
+			npos.hash ^= ZOBRIST_ENPASS[npos.enPassantSquare] ^ ZOBRIST_SIDETOMOVE;
+			npos.enPassantSquare = 0;
+			npos.stm ^= 1;
+			npos.move50++;
+			int reduction = 3 + depth / 3 + (staticEval - beta > 600 ? 3 : (staticEval - beta) / 200);
+			score = -SearchAlpha(&npos, depth - 1 - reduction, -beta, -beta + 1, ply + 1, 0);
+			if (info.stop)
+				return 0;
+			if (score >= beta)
+				return score >= MATE - MAX_PLY ? beta : score;
+		}
+	}
+
+	if (!transpositionTableMove && depth >= 4)
+		depth--;
+	moveCount = GenerateMoves(pos, moveList, 0);
+	scoreMoves(pos, moveList, moveScores, moveCount, transpositionTableMove, ply);
+	historyHash[historyCount++] = pos->hash;
+	for (int moveIdx = 0; moveIdx < moveCount; moveIdx++) {
+		int bestIdx = moveIdx, otherIdx;
+		for (otherIdx = moveIdx + 1; otherIdx < moveCount; otherIdx++)
+			if (moveScores[otherIdx] > moveScores[bestIdx])
+				bestIdx = otherIdx;
+		Move currentMove = moveList[bestIdx];
+		moveList[bestIdx] = moveList[moveIdx];
+		moveList[moveIdx] = currentMove;
+		otherIdx = moveScores[bestIdx];
+		moveScores[bestIdx] = moveScores[moveIdx];
+		moveScores[moveIdx] = otherIdx;
+
+		int fromSq = FROM(currentMove), toSq = TO(currentMove), movingPiece = pos->squares[fromSq], promotionPiece = PROMO(currentMove);
+		int isCapture = pos->squares[toSq] < EMPTY || (movingPiece == PAWN && toSq == pos->enPassantSquare && pos->enPassantSquare);
+		int isQuiet = !isCapture && !promotionPiece;
+
+		Position npos = *pos;
+		if (!MakeMove(&npos, currentMove))
+			continue;
+
+		int isMovingIntoCheck = isAttackedBy(&npos, LSB(npos.pieces[KING] & npos.occupancy[npos.stm]), npos.stm ^ 1);
+
+		if (!isPrincipalVariation && !inCheck && bestScore > -MATE + MAX_PLY && legalMoves > 0 && !isMovingIntoCheck) {
+			if (isQuiet) {
+				if (depth <= 8 && legalMoves >= (3 + depth * depth) / (2 - improving))
+					continue;
+				if (depth <= 6 && staticEval + 100 + 80 * depth <= alpha)
+					continue;
+				if (depth <= 6 && StaticExchangeEvaluation(pos, currentMove) < -25 * depth * depth)
+					continue;
+			}
+			else if (isCapture && !promotionPiece && depth <= 4 && moveScores[moveIdx] < 0)
+				continue;
+		}
+
+		legalMoves++;
+		if (isQuiet && quietMoveCount < 64)
+			quietMoves[quietMoveCount++] = currentMove;
+
+		int r = 0;
+		if (depth >= 3 && legalMoves > 1 && (isQuiet || (isCapture && moveScores[moveIdx] < 0))) {
+			r = LINEAR_REDUCTION[depth < 64 ? depth : 63][legalMoves < 64 ? legalMoves : 63];
+			if (!isPrincipalVariation)
+				r++;
+			if (isMovingIntoCheck || inCheck)
+				r--;
+			if (improving)
+				r--;
+			if (isQuiet)
+				r -= historyTable[pos->stm][fromSq][toSq] / 5000;
+			if (r > depth - 2)
+				r = depth - 2;
+			if (r < 0)
+				r = 0;
+		}
+
+		if (legalMoves == 1)
+			score = -SearchAlpha(&npos, depth - 1, -beta, -alpha, ply + 1, 1);
+		else {
+			score = -SearchAlpha(&npos, depth - 1 - r, -alpha - 1, -alpha, ply + 1, 1);
+			if (score > alpha && r)
+				score = -SearchAlpha(&npos, depth - 1, -alpha - 1, -alpha, ply + 1, 1);
+			if (score > alpha && score < beta)
+				score = -SearchAlpha(&npos, depth - 1, -beta, -alpha, ply + 1, 1);
+		}
+		if (info.stop)
+			break;
+
+		if (score > bestScore) {
+			bestScore = score;
+			bestMove = currentMove;
+			if (score > alpha) {
+				alpha = score;
+				if (!ply) {
+					bestMoveAtRoot = currentMove;
+					if (info.post)
+						PrintInfo(pos, depth, bestScore);
+				}
+				if (alpha >= beta) {
+					if (isQuiet) {
+						if (killerMoves[ply][0] != currentMove) {
+							killerMoves[ply][1] = killerMoves[ply][0];
+							killerMoves[ply][0] = currentMove;
+						}
+						int bonusValue = depth * depth > 400 ? 400 : depth * depth;
+						int ownColor = pos->stm;
+						for (otherIdx = 0; otherIdx < quietMoveCount; otherIdx++) {
+							Move quietMove = quietMoves[otherIdx];
+							int* historyPtr = &historyTable[ownColor][FROM(quietMove)][TO(quietMove)];
+							int delta = (quietMove == currentMove) ? bonusValue : -bonusValue;
+							*historyPtr += delta - *historyPtr * (delta < 0 ? -delta : delta) / 16384;
+						}
+					}
+					break;
+				}
+			}
+		}
+	}
+	historyCount--;
+	if (info.stop)
+		return 0;
+	if (!legalMoves)
+		return inCheck ? -MATE + ply : 0;
+	int storageScore = bestScore;
+	if (storageScore > MATE - MAX_PLY)
+		storageScore += ply;
+	else if (storageScore < -MATE + MAX_PLY)
+		storageScore -= ply;
+
+	ttEntry->hash = pos->hash;
+	ttEntry->score = storageScore;
+	ttEntry->move = bestMove;
+	ttEntry->depth = depth;
+	ttEntry->flagAndAge = (bestScore >= beta ? 2 : bestScore > originalAlpha ? 1 : 3) | (transpositionTableAge << 2);
+	return bestScore;
+}
+
+static int parseArgument(const char* lineBuffer, const char* keyword, int defaultValue) {
+	const char* found = strstr(lineBuffer, keyword);
+	return found ? atoi(found + strlen(keyword)) : defaultValue;
 }
 
 static int Permill() {
@@ -829,181 +1084,18 @@ static int Permill() {
 	return pm;
 }
 
-static void PrintInfo(Position* pos, int depth, int score) {
-	printf("info depth %d score ", depth);
-	if (abs(score) < MATE - MAX_PLY)
-		printf("cp %d", score);
-	else
-		printf("mate %d", (score > 0 ? (MATE - score + 1) >> 1 : -(MATE + score) >> 1));
-	printf(" time %lld", GetTimeMs() - info.timeStart);
-	printf(" nodes %lld", info.nodes);
-	printf(" hashfull %d pv", Permill());
-	PrintPv(pos, stack[0].move);
-	printf("\n");
-}
-
-static S16 SearchAlpha(Position* pos, int alpha, int beta, int depth, int ply, Stack* stack, int doNull) {
-	if (CheckUp())
-		return 0;
-	int  mate_value = MATE - ply;
-	if (alpha < -mate_value)
-		alpha = -mate_value;
-	if (beta > mate_value - 1)
-		beta = mate_value - 1;
-	if (alpha >= beta)
-		return alpha;
-	const int staticEval = EvalPosition(pos);
-	if (ply >= MAX_PLY)
-		return staticEval;
-	const U64 inCheck = Attacked(pos, (int)LSB(pos->pieces[MakePiece(pos->color, KING)]), !pos->color);
-	if (inCheck)
-		depth = max(1, depth + 1);
-	int inQuiescence = depth < 1;
-	const U64 hash = GetHash(pos);
-	if (ply && !inQuiescence)
-		if (pos->move50 >= 100 || IsRepetition(pos, hash))
-			return 0;
-	TTEntry* tt_entry = tt + (hash % tt_count);
-	Move ttMove = { 0 };
-	int inPv = beta - alpha > 1;
-	if (tt_entry->hash == hash) {
-		ttMove = tt_entry->move;
-		if (!inPv && tt_entry->depth >= depth) {
-			if (tt_entry->flag == EXACT)return tt_entry->score;
-			if (tt_entry->flag == LOWER && tt_entry->score <= alpha)return tt_entry->score;
-			if (tt_entry->flag == UPPER && tt_entry->score >= beta)return tt_entry->score;
-		}
-	}
-	else
-		depth -= depth > 3;
-	if (inQuiescence && alpha < staticEval) {
-		alpha = staticEval;
-		if (alpha >= beta)
-			return beta;
-	}
-	if (!inQuiescence && !inPv && !inCheck && ply && beta < MATE - MAX_PLY) {
-		// REVERSE FUTILITY PRUNING
-		if (depth < 8 && staticEval - 70 * depth >= beta)
-			return staticEval - 70 * depth;
-		// RAZORING: if eval is far below alpha even after the best capture,there is no point searching -- drop straight into qsearch.
-		if (depth <= 3 && staticEval + 300 + 60 * depth < alpha)
-			return SearchAlpha(pos, alpha, beta, 0, ply, stack, doNull);
-		// NULL MOVE PRUNING
-		if (depth > 2 && staticEval >= beta && doNull && (pos->pieces[KNIGHT] || pos->pieces[BISHOP] || pos->pieces[ROOK] || pos->pieces[QUEEN])) {
-			Position npos = *pos;
-			npos.color = !npos.color;
-			npos.ep = 0x0ULL;
-			int R = depth >= 7 ? 4 : 3;
-			int score = -SearchAlpha(&npos, -beta, -beta + 1, depth - R - 1, ply + 1, stack, 0);
-			if (score >= beta)
-				return score;
-		}
-	}
-	historyHash[historyCount++] = hash;
-	U8 tt_flag = LOWER;
-	Move movesList[256];
-	int quietMoves = 0;
-	Move qList[256];
-	const int movesCount = GenerateMoves(pos, movesList, inQuiescence);
-	S64 scoreList[256];
-	for (int j = 0; j < movesCount; ++j) {
-		Move m = movesList[j];
-		const int ptSou = PieceTypeOnSquare((Position*)pos, m.from);
-		int ptDes = m.promo == PT_NB ? PieceTypeOnSquare((Position*)pos, m.to) : m.promo;
-		if (Equal(m, ttMove))
-			scoreList[j] = 1LL << 62;
-		else if (ptDes != PT_NB)
-			scoreList[j] = ((ptDes + 1) * (1LL << 54)) - ptSou;
-		else if (Equal(m, stack[ply].killer1))
-			scoreList[j] = 1LL << 50;
-		else if (Equal(m, stack[ply].killer2))
-			scoreList[j] = 1LL << 48;
-		else
-			scoreList[j] = hhTable[pos->color][m.from][m.to];
-	}
-	S16 score;
-	int legalMoves = 0;
-	for (int i = 0; i < movesCount; ++i) {
-		int bstIdx = i;
-		for (int j = i + 1; j < movesCount; ++j)
-			if (scoreList[bstIdx] < scoreList[j])
-				bstIdx = j;
-		Move move = movesList[bstIdx];
-		scoreList[bstIdx] = scoreList[i];
-		movesList[bstIdx] = movesList[i];
-		//printf("%s\n", MoveToUci(move));
-		// Delta pruning
-		if (inQuiescence && !inCheck &&
-			staticEval + 50 + mx_material[PieceTypeOnSquare(pos, move.to)] < alpha)
-			break;
-
-		// Forward futility pruning
-		/*if (!inQuiescence && !inCheck && (move.from != ttMove.from || move.to != ttMove.to) &&
-			staticEval + 150 * depth + mx_material[PieceTypeOnSquare(pos, move.to)] < alpha)
-			break;*/
-
-		Position npos = *pos;
-		if (!MakeMove(&npos, &move))
-			continue;
-		if (!legalMoves || depth < 4)
-			score = -SearchAlpha(&npos, -beta, -alpha, depth - 1, ply + 1, stack, 1);
-		else {
-			int r = !inPv;
-			score = -SearchAlpha(&npos, -alpha - 1, -alpha, depth - 1 - r, ply + 1, stack, 1);
-			if (r && score > alpha)
-				score = -SearchAlpha(&npos, -alpha - 1, -alpha, depth - 1, ply + 1, stack, 1);
-			if (score > alpha && score < beta)
-				score = -SearchAlpha(&npos, -beta, -alpha, depth - 1, ply + 1, stack, 1);
-		}
-		//if (!ply)printf("%s %d\n",MoveToUci(move),score);
-		if (info.stop)
-			break;
-		legalMoves++;
-		int isQuiet = move.promo == PT_NB && PieceTypeOnSquare((Position*)pos, move.to) == PT_NB && (PieceTypeOnSquare((Position*)pos, move.from) != PAWN || bbSquare[move.to] != pos->ep);
-		if (isQuiet)
-			qList[quietMoves++] = move;
-		if (alpha < score) {
-			alpha = score;
-			tt_flag = EXACT;
-			stack[ply].move = move;
-			if (!ply && info.post)
-				PrintInfo(pos, depth, score);
-			if (alpha >= beta) {
-				tt_flag = UPPER;
-				if (isQuiet) {
-					stack[ply].killer2 = stack[ply].killer1;
-					stack[ply].killer1 = move;
-				}
-				int bonus = depth * depth;
-				int h = hhTable[pos->color][move.from][move.to];
-				h += bonus - h / 1024;
-				hhTable[pos->color][move.from][move.to] = h;
-				for (int i = 0; i < quietMoves; i++) {
-					Move* m = &qList[i];
-					int hm = hhTable[pos->color][m->from][m->to];
-					hm -= bonus - hm / 1024;
-					hhTable[pos->color][m->from][m->to] = hm;
-				}
-				break;
-			}
-		}
-	}
-	historyCount--;
-	if (info.stop)
-		return 0;
-	if (!legalMoves)
-		return inQuiescence ? alpha : inCheck ? ply - MATE : 0;
-	tt_entry->hash = hash;
-	tt_entry->move = stack[ply].move;
-	tt_entry->depth = max(0, depth);
-	tt_entry->score = alpha;
-	tt_entry->flag = tt_flag;
-	return alpha;
+static int IsRepetition(Position* pos) {
+	int limit = max(0, historyCount - pos->move50);
+	for (int n = historyCount - 4; n >= limit; n -= 2)
+		if (historyHash[n] == pos->hash)
+			return TRUE;
+	return FALSE;
 }
 
 static void SearchIteratively(Position* pos) {
+	transpositionTableAge = (transpositionTableAge + 1) & 63;
+	memset(killerMoves, 0, sizeof killerMoves);
 	TTClear();
-	SSClear();
 	int score = 0;
 	int alpha = -MATE;
 	int beta = MATE;
@@ -1014,7 +1106,7 @@ static void SearchIteratively(Position* pos) {
 				alpha = score - aspL;
 				beta = score + aspH;
 			}
-			score = SearchAlpha(pos, alpha, beta, depth, 0, stack, 1);
+			score = SearchAlpha(pos, depth, alpha, beta, 0, 0);
 			if (score <= alpha) {
 				alpha -= aspL;
 				aspL *= 2;
@@ -1028,24 +1120,14 @@ static void SearchIteratively(Position* pos) {
 		} while (!info.stop);
 		if (info.stop)
 			break;
-		if (info.timeLimit && GetTimeMs() - info.timeStart > info.timeLimit / 2)
+		if (info.timeLimit && GET_TIME() - info.timeStart > info.timeLimit / 2)
 			break;
 	}
 	if (info.post) {
-		char* uci = MoveToUci(stack[0].move);
+		char uci[8];
+		MoveToStr(bestMoveAtRoot, uci);
 		printf("bestmove %s\n", uci);
-		fflush(stdout);
 	}
-}
-
-static void ResetInfo() {
-	info.timeStart = GetTimeMs();
-	info.timeLimit = 0;
-	info.depthLimit = MAX_PLY;
-	info.nodesLimit = 0;
-	info.nodes = 0;
-	info.stop = FALSE;
-	info.post = TRUE;
 }
 
 static inline void PerftDriver(Position* pos, int depth) {
@@ -1053,9 +1135,7 @@ static inline void PerftDriver(Position* pos, int depth) {
 	const int num_moves = GenerateMoves(pos, moves, 0);
 	for (int n = 0; n < num_moves; n++) {
 		Position npos = *pos;
-		if (!MakeMove(&npos, &moves[n])) {
-			//PrintBoard(&npos);
-			//printf("%s\n",MoveToUci(moves[n]));
+		if (!MakeMove(&npos, moves[n])) {
 			continue;
 		}
 		if (depth)
@@ -1066,11 +1146,11 @@ static inline void PerftDriver(Position* pos, int depth) {
 }
 
 static int ShrinkNumber(U64 n) {
-	if (n < 10000)
+	if (n < 10e3)
 		return 0;
-	if (n < 10000000)
+	if (n < 10e6)
 		return 1;
-	if (n < 10000000000)
+	if (n < 10e9)
 		return 2;
 	return 3;
 }
@@ -1100,9 +1180,11 @@ static void UciPerformance(Position* pos) {
 	PrintPerformanceHeader();
 	info.depthLimit = 0;
 	U64 elapsed = 0;
-	while (elapsed < 3000) {
+	while (elapsed < 4000) {
+		info.nodes = 0;
+		info.timeStart = GET_TIME();
 		PerftDriver(pos, info.depthLimit++);
-		elapsed = GetTimeMs() - info.timeStart;
+		elapsed = GET_TIME() - info.timeStart;
 		printf(" %2d. %8llu %12llu\n", info.depthLimit, elapsed, info.nodes);
 	}
 	PrintSummary(elapsed, info.nodes);
@@ -1115,50 +1197,16 @@ static void UciBench(Position* pos) {
 	info.depthLimit = 0;
 	info.post = FALSE;
 	U64 elapsed = 0;
-	while (elapsed < 3000) {
+	while (elapsed < 8000) {
 		++info.depthLimit;
 		SearchIteratively(pos);
-		elapsed = GetTimeMs() - info.timeStart;
+		elapsed = GET_TIME() - info.timeStart;
 		printf(" %2d. %8llu %12llu\n", info.depthLimit, elapsed, info.nodes);
 	}
 	PrintSummary(elapsed, info.nodes);
 }
 
-static void ParsePosition(Position* pos, char* ptr) {
-	char token[80], fen[80];
-	ptr = ParseToken(ptr, token);
-	if (strcmp(token, "fen") == 0) {
-		fen[0] = '\0';
-		while (1) {
-			ptr = ParseToken(ptr, token);
-			if (*token == '\0' || strcmp(token, "moves") == 0)
-				break;
-			strcat(fen, token);
-			strcat(fen, " ");
-		}
-		SetFen(pos, fen);
-	}
-	else {
-		ptr = ParseToken(ptr, token);
-		SetFen(pos, START_FEN);
-	}
-	historyCount = 0;
-	if (strcmp(token, "moves") == 0) {
-		while (1) {
-			ptr = ParseToken(ptr, token);
-			if (*token == '\0')
-				break;
-			Move m = UciToMove(token);
-			//if (PieceTypeOnSquare(pos, m.to) != PT_NB || PieceTypeOnSquare(pos, m.from) == PAWN)
-			if(!pos->move50)
-				historyCount = 0;
-			historyHash[historyCount++] = GetHash(pos);
-			MakeMove(pos, &m);
-		}
-	}
-}
-
-static void ParseGo(Position* pos, char* command) {
+static void ParseGo(char* command) {
 	ResetInfo();
 	int wtime = 0;
 	int btime = 0;
@@ -1182,73 +1230,164 @@ static void ParseGo(Position* pos, char* command) {
 		info.depthLimit = atoi(argument + 6);
 	if (argument = strstr(command, "nodes"))
 		info.nodesLimit = atoi(argument + 5);
-	int time = pos->color ? btime : wtime;
-	int inc = pos->color ? binc : winc;
+	int time = pos.stm ? btime : wtime;
+	int inc = pos.stm ? binc : winc;
 	if (time)
 		info.timeLimit = max(1, min(time / movestogo + inc, time / 2));
-	SearchIteratively(pos);
+	SearchIteratively(&pos);
 }
 
-void UciCommand(Position* pos, char* line) {
-	if (!strncmp(line, "ucinewgame", 10))HHClear();
-	else if (!strncmp(line, "uci", 3)) {
-		printf("id name %s\nuciok\n", NAME);
-		fflush(stdout);
+static Move StrToMove(const char* moveString) {
+	int fromSquare = moveString[0] - 'a' + (moveString[1] - '1') * 8;
+	int toSquare = moveString[2] - 'a' + (moveString[3] - '1') * 8;
+	int promotionPiece = 0;
+	switch (moveString[4]) {
+	case 'n':
+		promotionPiece = KNIGHT;
+		break;
+	case 'b':
+		promotionPiece = BISHOP;
+		break;
+	case 'r':
+		promotionPiece = ROOK;
+		break;
+	case 'q':
+		promotionPiece = QUEEN;
+		break;
 	}
-	else if (!strncmp(line, "isready", 7)) {
-		printf("readyok\n");
-		fflush(stdout);
+	Move moveList[256];
+	int moveCount = GenerateMoves(&pos, moveList, 0);
+	for (int i = 0; i < moveCount; i++)
+		if (FROM(moveList[i]) == fromSquare && TO(moveList[i]) == toSquare && PROMO(moveList[i]) == promotionPiece)
+			return moveList[i];
+	return 0;
+}
+
+static void ParsePosition(char* commandLine) {
+	char* pointer;
+	if ((pointer = strstr(commandLine, "startpos")))
+		SetFen(&pos, START_FEN);
+	else if ((pointer = strstr(commandLine, "fen ")))
+		SetFen(&pos, pointer + 4);
+	historyCount = 0;
+	pointer = strstr(commandLine, "moves");
+	if (pointer) {
+		pointer += 5;
+		while (*pointer) {
+			while (*pointer == ' ')
+				pointer++;
+			if (*pointer < 'a' || *pointer > 'h')
+				break;
+			int fromSquare = pointer[0] - 'a' + (pointer[1] - '1') * 8;
+			int toSquare = pointer[2] - 'a' + (pointer[3] - '1') * 8;
+			int promotionPiece = 0, moveCount, moveIdx;
+			Move moveList[256];
+			if (pointer[4] >= 'a' && pointer[4] <= 'z' && pointer[4] != ' ')
+				promotionPiece = (int)(strchr("?nbrq", pointer[4]) - "?nbrq");
+			moveCount = GenerateMoves(&pos, moveList, 0);
+			for (moveIdx = 0; moveIdx < moveCount; moveIdx++)
+				if (FROM(moveList[moveIdx]) == fromSquare && TO(moveList[moveIdx]) == toSquare && PROMO(moveList[moveIdx]) == promotionPiece) {
+					historyHash[historyCount++] = pos.hash;
+					MakeMove(&pos, moveList[moveIdx]);
+					break;
+				}
+			if (!pos.move50)
+				historyCount = 0;
+			while (*pointer && *pointer != ' ' && *pointer != '\n')
+				pointer++;
+		}
 	}
-	else if (!strncmp(line, "go", 2))ParseGo(pos, line + 2);
-	else if (!strncmp(line, "position", 8))ParsePosition(pos, line + 8);
-	else if (!strncmp(line, "print", 5))PrintBoard(pos);
-	else if (!strncmp(line, "perft", 5))UciPerformance(pos);
-	else if (!strncmp(line, "bench", 5))UciBench(pos);
 }
 
-static void UciLoop(Position* pos) {
-	//PrintBitboard(0x60ULL);
-	//PrintBitboard(0xEULL);
-	//PrintBitboard(0x6000000000000000ULL);
-	//PrintBitboard(0x0E00000000000000ULL);
-	//PrintBitboard(0xA000000000000000ULL);
-	//PrintBitboard(0xA0ULL);
-	//PrintBitboard(0x0900000000000000ULL);
-	//PrintBitboard(0x9ULL);
-	//UciCommand(pos, "position startpos moves d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 g1f3 c7c5 e2e3 e8g8 a2a3");
-	//UciCommand(pos, "position fen 2r1k2r/1b1p1ppp/p3p3/2R1P3/1nKN4/2b1BN1P/1q3PP1/3Q1B1R b k - 9 19");
-	//UciCommand(pos,"print");
-	//UciCommand(pos, "perft");
-	//UciCommand(pos, "go depth 1");
-	char line[4000];
-	while (fgets(line, sizeof(line), stdin))
-		UciCommand(pos, line);
-}
-
-static void Init() {
-	for (int i = 0; i < 848; ++i)
-		keys[i] = Rand64();
+static void InitBitboards() {
 	for (int sq = 0; sq < 64; ++sq) {
-		U64 bb = 1ULL << sq;
+		U64 bb = BIT(sq);
 		bbSquare[sq] = bb;
 		bbKnightAttack[sq] = KnightAttackBB(bb);
 		bbKingAttack[sq] = KingAttackBB(bb);
 	}
-	for (int pt = PAWN; pt <= KING; pt++)
-		for (int sq = 0; sq < 64; sq++) {
-			int mg = mg_material[pt] + mg_table[pt][FLIP(sq)];
-			int eg = eg_material[pt] + eg_table[pt][FLIP(sq)];
-			mg_pst[pt][sq] = mg;
-			eg_pst[pt][sq] = eg;
-			mg_pst[PT_NB + pt][FLIP(sq)] = mg;
-			eg_pst[PT_NB + pt][FLIP(sq)] = eg;
-		}
 }
 
-int main(const int argc, const char** argv) {
-	Position pos;
-	Init();
+static void InitTT(U64 mb) {
+	U64 ttSize = 1;
+	while (ttSize < mb * 1e6 / sizeof(TTEntry))
+		ttSize <<= 1;
+	ttMask = ttSize - 1;
+	free(tt);
+	tt = (TTEntry*)malloc(sizeof(TTEntry) * ttSize);
+	TTClear();
+}
+
+static int PieceOnSquare(Position* pos, int sq) {
+	U64 bb = BIT(sq);
+	for (int pt = 0; pt < PT_NB; ++pt)
+		if (pos->pieces[pt] & bb)
+			return (pos->occupancy[WHITE] & bb) ? pt : PT_NB + pt;
+	return PIECE_NB;
+}
+
+static void PrintBoard(Position* pos) {
+	const char* s = "   +---+---+---+---+---+---+---+---+\n";
+	const char* t = "     A   B   C   D   E   F   G   H\n";
+	printf(t);
+	for (int r = 7; r >= 0; r--) {
+		printf(s);
+		printf(" %d |", r + 1);
+		for (int f = 0; f < 8; f++) {
+			int sq = r * 8 + f;
+			int piece = PieceOnSquare(pos, sq);
+			printf(" %c |", "ANBRQKanbrqk "[piece]);
+		}
+		printf(" %d \n", r + 1);
+	}
+	printf(s);
+	printf(t);
+	char castling[5] = "KQkq";
+	for (int n = 0; n < 4; n++)
+		if (!(pos->castlingRights & (1 << n)))
+			castling[n] = '-';
+	printf("side     : %16s\n", pos->stm ? "black" : "white");
+	printf("castling : %16s\n", castling);
+	printf("score    : %16d\n", EvalPosition(pos));
+}
+
+void UciCommand(char* line) {
+	if (!strncmp(line, "uci", 3) && line[3] == '\n') {
+		printf("id name %s\n", NAME);
+		puts("option name Hash type spin default 64 min 1 max 4096");
+		puts("uciok");
+	}
+	else if (!strncmp(line, "isready", 7))
+		puts("readyok");
+	else if (!strncmp(line, "ucinewgame", 10)) {
+		memset(tt, 0, (ttMask + 1) * sizeof(TTEntry));
+		memset(historyTable, 0, sizeof historyTable);
+	}
+	else if (!strncmp(line, "position", 8))
+		ParsePosition(line);
+	else if (!strncmp(line, "go", 2))
+		ParseGo(line);
+	else if (!strncmp(line, "setoption", 9)) {
+		char* optionValue = strstr(line, "value ");
+		if (optionValue && strstr(line, "Hash"))
+			InitTT(atoi(optionValue + 6));
+	}
+	else if (!strncmp(line, "perft", 5))UciPerformance(&pos);
+	else if (!strncmp(line, "bench", 5))UciBench(&pos);
+	else if (!strncmp(line, "print", 5))PrintBoard(&pos);
+	else if (!strncmp(line, "stop", 4))info.stop = TRUE;
+	else if (!strncmp(line, "quit", 4))exit(0);
+}
+
+int main(void) {
+	char lineBuffer[8192];
+	initializeEngine();
+	InitBitboards();
+	InitTT(64);
+	setbuf(stdout, NULL);
 	printf("%s %s\n", NAME, VERSION);
 	SetFen(&pos, START_FEN);
-	UciLoop(&pos);
+	while (fgets(lineBuffer, sizeof lineBuffer, stdin))
+		UciCommand(lineBuffer);
+	return 0;
 }
