@@ -1282,19 +1282,11 @@ static void ParsePosition(char* commandLine) {
 				pointer++;
 			if (*pointer < 'a' || *pointer > 'h')
 				break;
-			int fromSquare = pointer[0] - 'a' + (pointer[1] - '1') * 8;
-			int toSquare = pointer[2] - 'a' + (pointer[3] - '1') * 8;
-			int promotionPiece = 0, moveCount, moveIdx;
-			Move moveList[256];
-			if (pointer[4] >= 'a' && pointer[4] <= 'z' && pointer[4] != ' ')
-				promotionPiece = (int)(strchr("?nbrq", pointer[4]) - "?nbrq");
-			moveCount = GenerateMoves(&pos, moveList, 0);
-			for (moveIdx = 0; moveIdx < moveCount; moveIdx++)
-				if (FROM(moveList[moveIdx]) == fromSquare && TO(moveList[moveIdx]) == toSquare && PROMO(moveList[moveIdx]) == promotionPiece) {
-					historyHash[historyCount++] = pos.hash;
-					MakeMove(&pos, moveList[moveIdx]);
-					break;
-				}
+			Move move = StrToMove(pointer);
+			if (move) {
+				historyHash[historyCount++] = pos.hash;
+				MakeMove(&pos, move);
+			}
 			if (!pos.move50)
 				historyCount = 0;
 			while (*pointer && *pointer != ' ' && *pointer != '\n')

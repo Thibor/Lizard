@@ -22,7 +22,6 @@ FIDE-rules-compliant chess engine
 - Single file
 - Protocol UCI
 - Board 12 static bitboards + 64 squares
-- Moves generator BMI2
 - En passant
 - Underpromotions (knight, bishop, rook)
 - Threefold repetition
