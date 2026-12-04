@@ -92,7 +92,7 @@ int bestMoveAtRoot;
 static U64 ZOBRIST_PIECE[2][6][64], ZOBRIST_ENPASS[64], ZOBRIST_CASTLE[16], ZOBRIST_SIDETOMOVE;
 static U64 KNIGHT_ATTACKS[64], KING_ATTACKS[64], PAWN_ATTACKS[2][64], LINE_MASKS[3][64], FILE_MASKS[8], ADJACENT_FILES[8];
 static U64 PAWN_MASKS[2][64], KING_SHIELD_1[2][64], KING_SHIELD_2[2][64];
-static U8 ROOK_BLOCKERS_TABLE[8][64], CASTLING_MASK[64];
+static U8 ROOK_BLOCKERS_TABLE[8][64];
 static int LINEAR_REDUCTION[64][64];
 
 U64 bbFiles[8] = { FILE_A_BB, FILE_B_BB, FILE_C_BB, FILE_D_BB, FILE_E_BB, FILE_F_BB, FILE_G_BB, FILE_H_BB };
@@ -105,6 +105,17 @@ U64 bbKnightAttack[64];
 U64 bbKingAttack[64];
 int mg_material[PT_NB] = { 82, 337, 365, 477, 1025, 0 };
 int eg_material[PT_NB] = { 94, 281, 297, 512,  936, 0 };
+
+int boardCastle[64] = {
+	13, 15, 15, 15, 12, 15, 15, 14,
+	15, 15, 15, 15, 15, 15, 15, 15,
+	15, 15, 15, 15, 15, 15, 15, 15,
+	15, 15, 15, 15, 15, 15, 15, 15,
+	15, 15, 15, 15, 15, 15, 15, 15,
+	15, 15, 15, 15, 15, 15, 15, 15,
+	15, 15, 15, 15, 15, 15, 15, 15,
+	 7, 15, 15, 15,  3, 15, 15, 11
+};
 
 int mg_pawn_table[64] = {
 	  0,   0,   0,   0,   0,   0,  0,   0,
@@ -414,13 +425,6 @@ static void initializeEngine(void) {
 			}
 			ROOK_BLOCKERS_TABLE[fileIdx][squareIdx] = attackBitmap;
 		}
-	memset(CASTLING_MASK, 15, 64);
-	CASTLING_MASK[0] = 13;
-	CASTLING_MASK[7] = 14;
-	CASTLING_MASK[4] = 12;
-	CASTLING_MASK[56] = 7;
-	CASTLING_MASK[63] = 11;
-	CASTLING_MASK[60] = 3;
 
 	for (squareIdx = 1; squareIdx < 64; squareIdx++)
 		for (offsetIdx = 1; offsetIdx < 64; offsetIdx++)
@@ -471,7 +475,7 @@ static int MakeMove(Position* pos, Move move) {
 		DEL(ownColor, ROOK, rookFromSquare);
 		PUT(ownColor, ROOK, rookToSquare);
 	}
-	pos->castlingRights &= CASTLING_MASK[fromSquare] & CASTLING_MASK[toSquare];
+	pos->castlingRights &= boardCastle[fromSquare] & boardCastle[toSquare];
 	pos->hash ^= ZOBRIST_ENPASS[pos->enPassantSquare] ^ ZOBRIST_CASTLE[pos->castlingRights] ^ ZOBRIST_SIDETOMOVE;
 	pos->stm = opponentColor;
 	return !isAttackedBy(pos, LSB(pos->pieces[KING] & pos->occupancy[ownColor]), opponentColor);
